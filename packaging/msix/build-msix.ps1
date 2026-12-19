@@ -1,0 +1,46 @@
+﻿# Packs a built release knitbox.exe into an MSIX package using Windows SDK makeappx.exe.
+# For Microsoft Store submission, upload the unsigned MSIX — the Store signs it for free.
+# For direct sideloading, sign the resulting .msix with signtool.exe using a trusted certificate.
+
+param(
+    [string]$Version = "0.1.0.0",
+    [string]$OutDir = "dist-msix",
+    [string]$ExePath = "src-tauri\target\release\knitbox.exe"
+)
+
+$ErrorActionPreference = "Stop"
+
+if (-not (Test-Path $ExePath)) {
+    throw "Release binary not found at $ExePath. Run 'npm run tauri build' first."
+}
+
+$makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "makeappx.exe" -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -match "\\x64\\" } |
+    Sort-Object FullName -Descending |
+    Select-Object -First 1 -ExpandProperty FullName
+
+if (-not $makeappx) {
+    throw "makeappx.exe not found in Windows SDK."
+}
+
+$stage = Join-Path $OutDir "stage"
+$assets = Join-Path $stage "Assets"
+if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+New-Item -ItemType Directory -Path $assets -Force | Out-Null
+
+Copy-Item $ExePath (Join-Path $stage "knitbox.exe")
+Copy-Item "src-tauri\icons\128x128.png" (Join-Path $assets "StoreLogo.png")
+Copy-Item "src-tauri\icons\128x128.png" (Join-Path $assets "Square44x44Logo.png")
+Copy-Item "src-tauri\icons\128x128@2x.png" (Join-Path $assets "Square150x150Logo.png")
+
+$manifest = Get-Content "packaging\msix\AppxManifest.xml" -Raw
+$manifest = $manifest -replace 'Version="[^"]+"', "Version=`"$Version`""
+Set-Content -Path (Join-Path $stage "AppxManifest.xml") -Value $manifest -Encoding UTF8
+
+$outMsix = Join-Path $OutDir "KnitBox-$Version-x64.msix"
+& $makeappx pack /d $stage /p $outMsix /o
+if ($LASTEXITCODE -ne 0) {
+    throw "makeappx failed with exit code $LASTEXITCODE"
+}
+
+Write-Host "Created MSIX package: $outMsix"

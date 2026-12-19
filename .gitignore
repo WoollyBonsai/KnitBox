@@ -1,0 +1,52 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+dist-ssr/
+src-tauri/target/
+*.local
+build/
+out/
+
+# Tauri / packaging outputs
+src-tauri/gen/
+*.exe
+*.msi
+*.msix
+*.appx
+*.pfx
+*.cer
+*.key
+*.pem
+*.snk
+
+# Bundled downloaded binaries (fetched via script / CI)
+src-tauri/binaries/
+!src-tauri/binaries/.gitkeep
+
+# Logs & OS junk
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE / Editor
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
+
+# Local env & secrets
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
