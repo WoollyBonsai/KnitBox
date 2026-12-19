@@ -85,12 +85,18 @@ try {
     Remove-Item $tempCfgPath -ErrorAction SilentlyContinue
 }
 
-# 5. Collect standalone exe, NSIS setup.exe, and create portable ZIP
+# 5. Collect standalone exe, sign it, collect NSIS setup.exe, and create portable ZIP
 $exePath = Join-Path $root "src-tauri\target\release\knitbox.exe"
 $nsisDir = Join-Path $root "src-tauri\target\release\bundle\nsis"
 $setupExe = Get-ChildItem $nsisDir -Filter "*-setup.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 
-Copy-Item $exePath (Join-Path $releaseDir "KnitBox.exe") -Force
+$distExe = Join-Path $releaseDir "KnitBox.exe"
+Copy-Item $exePath $distExe -Force
+& $signtool sign /sha1 $Thumbprint /fd sha256 /tr "http://timestamp.digicert.com" /td sha256 $distExe
+if ($LASTEXITCODE -ne 0) {
+    throw "signtool standalone exe signing failed with exit code $LASTEXITCODE"
+}
+
 if ($setupExe) {
     Copy-Item $setupExe.FullName (Join-Path $releaseDir $setupExe.Name) -Force
 }
@@ -98,7 +104,7 @@ if ($setupExe) {
 $portableStage = Join-Path $releaseDir "portable-stage"
 if (Test-Path $portableStage) { Remove-Item $portableStage -Recurse -Force }
 New-Item -ItemType Directory -Path (Join-Path $portableStage "binaries") -Force | Out-Null
-Copy-Item $exePath (Join-Path $portableStage "knitbox.exe") -Force
+Copy-Item $distExe (Join-Path $portableStage "knitbox.exe") -Force
 Copy-Item $targetCf (Join-Path $portableStage "binaries\cloudflared.exe") -Force
 $zipOut = Join-Path $releaseDir "KnitBox-$Version-windows-x64-portable.zip"
 Compress-Archive -Path "$portableStage\*" -DestinationPath $zipOut -Force
