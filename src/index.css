@@ -1,0 +1,50 @@
+@import "tailwindcss";
+
+:root {
+  --kb-bg-app: #0e111a;
+  --kb-bg-sidebar: #141824;
+  --kb-bg-surface: #1a2030;
+  --kb-bg-elevated: #21283c;
+  --kb-border: #283148;
+  --kb-text-primary: #e6eaf5;
+  --kb-text-secondary: #8c96b2;
+  --kb-accent: #00b894;
+  --kb-accent-indigo: #5b6cff;
+  --kb-accent-hover: #00d1a8;
+  --kb-danger: #ef5350;
+  --kb-warning: #f5b942;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  background: var(--kb-bg-app);
+  color: var(--kb-text-primary);
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+/* Crisp custom scrollbars matching Termius dark theme */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #2b344d;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3a4668;
+}
+
+.xterm {
+  padding: 10px 12px;
+  height: 100%;
+}
+.xterm-viewport {
+  background-color: #0e111a !important;
+}
