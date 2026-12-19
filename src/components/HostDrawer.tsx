@@ -7,8 +7,8 @@ import {
   type HostEntry,
   type HostGroup,
   type Protocol,
-  type TunnelProfile,
 } from "../types";
+import { CloudflareIcon, ProtocolIcon } from "./icons/BrandIcons";
 import { ProgressButton, SquashToggle } from "./motion/primitives";
 
 interface HostDrawerProps {
@@ -16,7 +16,6 @@ interface HostDrawerProps {
   initial?: HostEntry | null;
   prefillAddress?: string;
   groups: HostGroup[];
-  tunnels: TunnelProfile[];
   onClose: () => void;
   onSave: (input: CreateHostInput, existingId?: string) => Promise<void>;
 }
@@ -24,7 +23,7 @@ interface HostDrawerProps {
 const PROTOCOLS: { id: Protocol; label: string }[] = [
   { id: "ssh", label: "SSH" },
   { id: "sftp", label: "SFTP" },
-  { id: "ftp", label: "FTP / FTPS" },
+  { id: "ftp", label: "FTP" },
   { id: "rdp", label: "RDP" },
   { id: "vnc", label: "VNC" },
   { id: "telnet", label: "Telnet" },
@@ -37,7 +36,6 @@ export function HostDrawer({
   initial,
   prefillAddress = "",
   groups,
-  tunnels,
   onClose,
   onSave,
 }: HostDrawerProps) {
@@ -47,7 +45,8 @@ export function HostDrawer({
   const [port, setPort] = useState<number>(22);
   const [username, setUsername] = useState("");
   const [groupId, setGroupId] = useState("");
-  const [tunnelId, setTunnelId] = useState("");
+  const [useCloudflared, setUseCloudflared] = useState(false);
+  const [preroutedPort, setPreroutedPort] = useState(true);
   const [tagsRaw, setTagsRaw] = useState("");
   const [notes, setNotes] = useState("");
   const [favorite, setFavorite] = useState(false);
@@ -62,7 +61,8 @@ export function HostDrawer({
     setPort(initial?.port ?? 22);
     setUsername(initial?.username ?? "");
     setGroupId(initial?.groupId ?? "");
-    setTunnelId(initial?.tunnelId ?? "");
+    setUseCloudflared(initial?.useCloudflared ?? false);
+    setPreroutedPort(initial?.preroutedPort ?? true);
     setTagsRaw((initial?.tags ?? []).join(", "));
     setNotes(initial?.notes ?? "");
     setFavorite(initial?.favorite ?? false);
@@ -70,10 +70,16 @@ export function HostDrawer({
     setError(null);
   }, [open, initial, prefillAddress]);
 
+  const showPortField = !useCloudflared || !preroutedPort;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!hostname.trim()) {
-      setError("IP or hostname is required.");
+      setError(
+        useCloudflared
+          ? "Cloudflare tunnel hostname is required."
+          : "IP or hostname is required.",
+      );
       return;
     }
     setSaveState("loading");
@@ -85,13 +91,14 @@ export function HostDrawer({
         .filter(Boolean);
       await onSave(
         {
-          name: (name.trim() || hostname.trim()),
+          name: name.trim() || hostname.trim(),
           protocol,
           hostname: hostname.trim(),
-          port: Number(port) || 0,
+          port: showPortField ? Number(port) || DEFAULT_PORTS[protocol] : 0,
           username: username.trim(),
           groupId: groupId || null,
-          tunnelId: tunnelId || null,
+          useCloudflared,
+          preroutedPort,
           tags,
           notes,
           favorite,
@@ -99,7 +106,7 @@ export function HostDrawer({
         initial?.id,
       );
       setSaveState("done");
-      window.setTimeout(onClose, 380);
+      window.setTimeout(onClose, 320);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setSaveState("idle");
@@ -123,7 +130,7 @@ export function HostDrawer({
             animate={{ x: 0 }}
             exit={{ x: "100%" }}
             transition={{ type: "spring", stiffness: 420, damping: 36, mass: 0.9 }}
-            className="fixed inset-y-0 right-0 z-50 flex w-[380px] max-w-[92vw] flex-col border-l border-[var(--t-border)] bg-[var(--t-surface)] pt-[44px] shadow-2xl"
+            className="fixed inset-y-0 right-0 z-50 flex w-[390px] max-w-[92vw] flex-col border-l border-[var(--t-border)] bg-[var(--t-surface)] pt-[44px] shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-[var(--t-border)] px-5 py-3.5">
               <h2 className="text-sm font-semibold text-[var(--t-text)]">
@@ -146,21 +153,53 @@ export function HostDrawer({
                   </div>
                 )}
 
+                {/* Inline Cloudflared Tunnel Toggle */}
+                <div className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface-elevated)] p-3.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2.5">
+                      <CloudflareIcon className="h-5 w-5" />
+                      <span className="font-semibold text-[var(--t-text)]">
+                        Cloudflared Tunnel
+                      </span>
+                    </div>
+                    <SquashToggle
+                      checked={useCloudflared}
+                      onChange={setUseCloudflared}
+                      size="sm"
+                      ariaLabel="Use Cloudflared Tunnel"
+                    />
+                  </div>
+
+                  {useCloudflared && (
+                    <label className="mt-3 flex cursor-pointer items-center gap-2 border-t border-[var(--t-border)] pt-2.5 text-[11px] text-[var(--t-text-secondary)]">
+                      <input
+                        type="checkbox"
+                        checked={!preroutedPort}
+                        onChange={(e) => setPreroutedPort(!e.target.checked)}
+                        className="accent-[var(--t-accent)]"
+                      />
+                      <span>Specify target port (if tunnel is not pre-routed)</span>
+                    </label>
+                  )}
+                </div>
+
                 <div>
                   <label className="mb-1.5 block font-medium text-[var(--t-text-secondary)]">
-                    Address
+                    {useCloudflared ? "Cloudflared Hostname" : "IP or Hostname"}
                   </label>
                   <input
                     autoFocus
                     value={hostname}
                     onChange={(e) => setHostname(e.target.value)}
-                    placeholder="IP or Hostname"
+                    placeholder={
+                      useCloudflared ? "ssh.yourdomain.com" : "192.168.1.10 or host.local"
+                    }
                     className="w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 font-mono text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
                   />
                 </div>
 
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div className="col-span-2">
+                <div className={`grid gap-2.5 ${showPortField ? "grid-cols-3" : "grid-cols-1"}`}>
+                  <div className={showPortField ? "col-span-2" : ""}>
                     <label className="mb-1.5 block font-medium text-[var(--t-text-secondary)]">
                       Label
                     </label>
@@ -171,17 +210,19 @@ export function HostDrawer({
                       className="w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
                     />
                   </div>
-                  <div>
-                    <label className="mb-1.5 block font-medium text-[var(--t-text-secondary)]">
-                      Port
-                    </label>
-                    <input
-                      type="number"
-                      value={port}
-                      onChange={(e) => setPort(Number(e.target.value))}
-                      className="w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-2.5 py-2 font-mono text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
-                    />
-                  </div>
+                  {showPortField && (
+                    <div>
+                      <label className="mb-1.5 block font-medium text-[var(--t-text-secondary)]">
+                        Port
+                      </label>
+                      <input
+                        type="number"
+                        value={port}
+                        onChange={(e) => setPort(Number(e.target.value))}
+                        className="w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-2.5 py-2 font-mono text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -199,13 +240,14 @@ export function HostDrawer({
                             setProtocol(p.id);
                             setPort(DEFAULT_PORTS[p.id]);
                           }}
-                          className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
+                          className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
                             active
                               ? "border-[var(--t-accent)] bg-[var(--t-accent-soft)] text-[var(--t-accent)]"
                               : "border-[var(--t-border)] bg-[var(--t-surface-elevated)] text-[var(--t-text-secondary)] hover:bg-[var(--t-hover)]"
                           }`}
                         >
-                          {p.label}
+                          <ProtocolIcon protocol={p.id} className="h-3.5 w-3.5" />
+                          <span>{p.label}</span>
                         </button>
                       );
                     })}
@@ -245,25 +287,7 @@ export function HostDrawer({
 
                 <div>
                   <label className="mb-1.5 block font-medium text-[var(--t-text-secondary)]">
-                    Cloudflare Tunnel
-                  </label>
-                  <select
-                    value={tunnelId}
-                    onChange={(e) => setTunnelId(e.target.value)}
-                    className="w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-2.5 py-2 text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
-                  >
-                    <option value="">Direct connection</option>
-                    {tunnels.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} ({t.mode.toUpperCase()} :{t.localPort})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block font-medium text-[var(--t-text-secondary)]">
-                    Tags (comma separated)
+                    Tags
                   </label>
                   <input
                     value={tagsRaw}
@@ -278,16 +302,15 @@ export function HostDrawer({
                     Notes
                   </label>
                   <textarea
-                    rows={3}
+                    rows={2}
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
-                    placeholder="Optional notes..."
                     className="w-full resize-none rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
                   />
                 </div>
 
                 <div className="flex items-center justify-between rounded-xl border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-3.5 py-2.5">
-                  <span className="font-medium text-[var(--t-text)]">Pin to Favorites</span>
+                  <span className="font-medium text-[var(--t-text)]">Favorite</span>
                   <SquashToggle
                     checked={favorite}
                     onChange={setFavorite}

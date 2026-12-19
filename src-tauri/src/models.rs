@@ -20,7 +20,8 @@ pub struct HostEntry {
     pub username: String,
     pub group_id: Option<String>,
     pub tags: Vec<String>,
-    pub tunnel_id: Option<String>,
+    pub use_cloudflared: bool,
+    pub prerouted_port: bool,
     pub notes: String,
     pub favorite: bool,
     pub last_connected_at: Option<String>,
@@ -38,33 +39,19 @@ pub struct CreateHostInput {
     pub username: String,
     pub group_id: Option<String>,
     pub tags: Vec<String>,
-    pub tunnel_id: Option<String>,
+    pub use_cloudflared: bool,
+    pub prerouted_port: bool,
     pub notes: String,
     pub favorite: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TunnelProfile {
-    pub id: String,
-    pub name: String,
-    pub mode: String,
-    pub hostname: String,
+pub struct TunnelSessionInfo {
+    pub session_key: String,
+    pub local_host: String,
     pub local_port: u16,
-    pub auto_start: bool,
-    pub notes: String,
-    pub created_at: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateTunnelInput {
-    pub name: String,
-    pub mode: String,
     pub hostname: String,
-    pub local_port: u16,
-    pub auto_start: bool,
-    pub notes: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

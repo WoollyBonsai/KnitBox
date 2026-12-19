@@ -6,7 +6,6 @@ import {
   Copy,
   Fingerprint,
   KeyRound,
-  Plus,
   Trash2,
 } from "lucide-react";
 import type {
@@ -64,17 +63,11 @@ export function KeychainView({
 
   return (
     <div className="mx-auto max-w-4xl space-y-5 p-6">
-      <div>
-        <h1 className="text-lg font-semibold text-[var(--t-text)]">Keychain</h1>
-        <p className="text-xs text-[var(--t-text-secondary)]">
-          Manage SSH identities, certificates, and credential labels (DPAPI secret
-          encryption wired in Phase 2).
-        </p>
-      </div>
+      <h1 className="text-lg font-semibold text-[var(--t-text)]">Keychain</h1>
 
       <form
         onSubmit={submit}
-        className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-4"
+        className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-4 shadow-xs"
       >
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
           <input
@@ -95,7 +88,7 @@ export function KeychainView({
           <input
             value={username}
             onChange={(e) => setUsername(e.target.value)}
-            placeholder="Default username"
+            placeholder="Username"
             className="rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 text-xs text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
           />
           <ProgressButton
@@ -111,7 +104,7 @@ export function KeychainView({
           rows={2}
           value={publicKey}
           onChange={(e) => setPublicKey(e.target.value)}
-          placeholder="Optional public key (ssh-ed25519 AAAA...)"
+          placeholder="Public key (ssh-ed25519 ...)"
           className="mt-2.5 w-full resize-none rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 font-mono text-[11px] text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
         />
       </form>
@@ -119,15 +112,14 @@ export function KeychainView({
       {items.length === 0 ? (
         <EmptyBlock
           icon={<KeyRound className="h-6 w-6" />}
-          title="No identities yet"
-          subtitle="Add an SSH key or username profile to reuse across hosts."
+          title="No identities"
         />
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {items.map((item) => (
             <VelocityTiltCard
               key={item.id}
-              className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-4 transition-colors hover:border-[var(--t-border-strong)]"
+              className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-4 shadow-xs transition-colors hover:border-[var(--t-border-strong)]"
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2.5">
@@ -204,18 +196,13 @@ export function PortForwardingView({
 
   return (
     <div className="mx-auto max-w-4xl space-y-5 p-6">
-      <div>
-        <h1 className="text-lg font-semibold text-[var(--t-text)]">
-          Port Forwarding
-        </h1>
-        <p className="text-xs text-[var(--t-text-secondary)]">
-          Save Local (`-L`), Remote (`-R`), and Dynamic SOCKS (`-D`) forwarding rules.
-        </p>
-      </div>
+      <h1 className="text-lg font-semibold text-[var(--t-text)]">
+        Port Forwarding
+      </h1>
 
       <form
         onSubmit={submit}
-        className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-4"
+        className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-4 shadow-xs"
       >
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-6">
           <input
@@ -282,14 +269,13 @@ export function PortForwardingView({
         <EmptyBlock
           icon={<ArrowRightLeft className="h-6 w-6" />}
           title="No port forwarding rules"
-          subtitle="Create a Local, Remote, or Dynamic rule to forward traffic over SSH."
         />
       ) : (
         <div className="space-y-2">
           {rules.map((r) => (
             <div
               key={r.id}
-              className="flex items-center justify-between rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] px-4 py-3 text-xs"
+              className="flex items-center justify-between rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] px-4 py-3 text-xs shadow-xs"
             >
               <div className="flex items-center gap-3">
                 <span className="rounded-md bg-[var(--t-accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-[var(--t-accent)]">
@@ -344,22 +330,17 @@ export function SnippetsView({
 
   return (
     <div className="mx-auto max-w-4xl space-y-5 p-6">
-      <div>
-        <h1 className="text-lg font-semibold text-[var(--t-text)]">Snippets</h1>
-        <p className="text-xs text-[var(--t-text-secondary)]">
-          Store reusable shell commands and scripts to copy or inject into any session.
-        </p>
-      </div>
+      <h1 className="text-lg font-semibold text-[var(--t-text)]">Snippets</h1>
 
       <form
         onSubmit={submit}
-        className="space-y-2.5 rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-4"
+        className="space-y-2.5 rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-4 shadow-xs"
       >
         <div className="flex gap-2.5">
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Snippet title (e.g. Docker cleanup)"
+            placeholder="Snippet title"
             className="flex-1 rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 text-xs text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
           />
           <ProgressButton
@@ -383,15 +364,14 @@ export function SnippetsView({
       {snippets.length === 0 ? (
         <EmptyBlock
           icon={<Code2 className="h-6 w-6" />}
-          title="No snippets saved"
-          subtitle="Save repetitive commands once and copy or run them anywhere."
+          title="No snippets"
         />
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {snippets.map((sn) => (
             <VelocityTiltCard
               key={sn.id}
-              className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-4 transition-colors hover:border-[var(--t-border-strong)]"
+              className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-4 shadow-xs transition-colors hover:border-[var(--t-border-strong)]"
             >
               <div className="flex items-center justify-between gap-2">
                 <h3 className="truncate text-sm font-semibold text-[var(--t-text)]">
@@ -402,7 +382,7 @@ export function SnippetsView({
                     strength={0.2}
                     onClick={() => void navigator.clipboard.writeText(sn.command)}
                     className="rounded-lg p-1.5 text-[var(--t-text-muted)] hover:bg-[var(--t-hover)] hover:text-[var(--t-text)]"
-                    title="Copy command"
+                    title="Copy"
                   >
                     <Copy className="h-3.5 w-3.5" />
                   </MagneticButton>
@@ -435,24 +415,18 @@ export function KnownHostsView({
 }) {
   return (
     <div className="mx-auto max-w-4xl space-y-5 p-6">
-      <div>
-        <h1 className="text-lg font-semibold text-[var(--t-text)]">Known Hosts</h1>
-        <p className="text-xs text-[var(--t-text-secondary)]">
-          Verified SSH host key fingerprints pinned by KnitBox.
-        </p>
-      </div>
+      <h1 className="text-lg font-semibold text-[var(--t-text)]">Known Hosts</h1>
       {entries.length === 0 ? (
         <EmptyBlock
           icon={<Fingerprint className="h-6 w-6" />}
-          title="No known hosts yet"
-          subtitle="Host fingerprints are recorded automatically when connecting over SSH."
+          title="No known hosts"
         />
       ) : (
         <div className="space-y-2">
           {entries.map((kh) => (
             <div
               key={kh.id}
-              className="flex items-center justify-between rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] px-4 py-3 text-xs"
+              className="flex items-center justify-between rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] px-4 py-3 text-xs shadow-xs"
             >
               <div>
                 <div className="font-mono font-semibold text-[var(--t-text)]">
@@ -488,12 +462,7 @@ export function LogsView({
   return (
     <div className="mx-auto max-w-4xl space-y-5 p-6">
       <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-lg font-semibold text-[var(--t-text)]">Logs</h1>
-          <p className="text-xs text-[var(--t-text-secondary)]">
-            Recent sessions, quick-connect launches, and tunnel events.
-          </p>
-        </div>
+        <h1 className="text-lg font-semibold text-[var(--t-text)]">Logs</h1>
         {logs.length > 0 && (
           <HoldToConfirmButton
             onConfirm={onClear}
@@ -506,13 +475,9 @@ export function LogsView({
       </div>
 
       {logs.length === 0 ? (
-        <EmptyBlock
-          icon={<Clock className="h-6 w-6" />}
-          title="No activity logged yet"
-          subtitle="Open a terminal or host session to start recording history."
-        />
+        <EmptyBlock icon={<Clock className="h-6 w-6" />} title="No logs" />
       ) : (
-        <div className="overflow-hidden rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)]">
+        <div className="overflow-hidden rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] shadow-xs">
           {logs.map((log, i) => (
             <div
               key={log.id}
@@ -521,7 +486,7 @@ export function LogsView({
               }`}
             >
               <div className="flex min-w-0 items-center gap-3">
-                <span className="rounded bg-[var(--t-accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-[var(--t-accent)]">
+                <span className="rounded border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-[var(--t-text)]">
                   {log.protocol}
                 </span>
                 <div className="min-w-0">
@@ -550,21 +515,16 @@ export function LogsView({
 function EmptyBlock({
   icon,
   title,
-  subtitle,
 }: {
   icon: React.ReactNode;
   title: string;
-  subtitle: string;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--t-border-strong)] bg-[var(--t-surface)]/50 px-6 py-16 text-center">
-      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--t-input-bg)] text-[var(--t-text-secondary)] shadow-xs">
+    <div className="flex flex-col items-center justify-center rounded-2xl border border-[var(--t-border)] bg-[var(--t-surface)] px-6 py-16 text-center shadow-xs">
+      <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--t-border)] bg-[var(--t-surface-elevated)] text-[var(--t-text)]">
         {icon}
       </div>
       <h3 className="mt-4 text-sm font-semibold text-[var(--t-text)]">{title}</h3>
-      <p className="mt-1 max-w-sm text-xs text-[var(--t-text-muted)]">{subtitle}</p>
     </div>
   );
 }
-
-export { Plus };

@@ -9,11 +9,10 @@ use uuid::Uuid;
 
 use crate::models::{
     ConnectionLog, CreateHostInput, CreateKeychainInput, CreatePortForwardInput,
-    CreateSnippetInput, CreateTunnelInput, HostEntry, HostGroup, KeychainItem, KnownHost,
-    PortForward, Snippet, TunnelProfile,
+    CreateSnippetInput, HostEntry, HostGroup, KeychainItem, KnownHost, PortForward, Snippet,
 };
 
-const CURRENT_SCHEMA_VERSION: i32 = 2;
+const CURRENT_SCHEMA_VERSION: i32 = 3;
 
 pub struct Database {
     conn: Mutex<Connection>,
@@ -51,6 +50,9 @@ impl Database {
         }
         if current_version < 2 {
             apply_v2_schema(&conn).map_err(|e| format!("Failed to apply schema v2: {e}"))?;
+        }
+        if current_version < 3 {
+            apply_v3_schema(&conn).map_err(|e| format!("Failed to apply schema v3: {e}"))?;
         }
 
         Ok(Self {
@@ -99,7 +101,8 @@ impl Database {
         let mut stmt = conn
             .prepare(
                 "SELECT id, name, protocol, hostname, port, username, group_id, tags,
-                        tunnel_id, notes, favorite, last_connected_at, created_at, updated_at
+                        use_cloudflared, prerouted_port, notes, favorite, last_connected_at,
+                        created_at, updated_at
                  FROM hosts
                  ORDER BY favorite DESC, updated_at DESC",
             )
@@ -108,7 +111,9 @@ impl Database {
             .query_map([], |row| {
                 let tags_json: String = row.get(7)?;
                 let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
-                let fav_int: i64 = row.get(10)?;
+                let cf_int: i64 = row.get(8)?;
+                let pre_int: i64 = row.get(9)?;
+                let fav_int: i64 = row.get(11)?;
                 Ok(HostEntry {
                     id: row.get(0)?,
                     name: row.get(1)?,
@@ -118,12 +123,13 @@ impl Database {
                     username: row.get(5)?,
                     group_id: row.get(6)?,
                     tags,
-                    tunnel_id: row.get(8)?,
-                    notes: row.get(9)?,
+                    use_cloudflared: cf_int != 0,
+                    prerouted_port: pre_int != 0,
+                    notes: row.get(10)?,
                     favorite: fav_int != 0,
-                    last_connected_at: row.get(11)?,
-                    created_at: row.get(12)?,
-                    updated_at: row.get(13)?,
+                    last_connected_at: row.get(12)?,
+                    created_at: row.get(13)?,
+                    updated_at: row.get(14)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -142,7 +148,8 @@ impl Database {
             username: input.username.trim().to_string(),
             group_id: input.group_id,
             tags: input.tags,
-            tunnel_id: input.tunnel_id,
+            use_cloudflared: input.use_cloudflared,
+            prerouted_port: input.prerouted_port,
             notes: input.notes,
             favorite: input.favorite,
             last_connected_at: None,
@@ -153,8 +160,8 @@ impl Database {
         conn.execute(
             "INSERT INTO hosts (
                 id, name, protocol, hostname, port, username, group_id, tags,
-                tunnel_id, notes, favorite, last_connected_at, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                use_cloudflared, prerouted_port, notes, favorite, last_connected_at, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 entry.id,
                 entry.name,
@@ -164,7 +171,8 @@ impl Database {
                 entry.username,
                 entry.group_id,
                 tags_json,
-                entry.tunnel_id,
+                if entry.use_cloudflared { 1 } else { 0 },
+                if entry.prerouted_port { 1 } else { 0 },
                 entry.notes,
                 if entry.favorite { 1 } else { 0 },
                 entry.last_connected_at,
@@ -184,8 +192,9 @@ impl Database {
             .execute(
                 "UPDATE hosts
                  SET name = ?1, protocol = ?2, hostname = ?3, port = ?4, username = ?5,
-                     group_id = ?6, tags = ?7, tunnel_id = ?8, notes = ?9, favorite = ?10, updated_at = ?11
-                 WHERE id = ?12",
+                     group_id = ?6, tags = ?7, use_cloudflared = ?8, prerouted_port = ?9,
+                     notes = ?10, favorite = ?11, updated_at = ?12
+                 WHERE id = ?13",
                 params![
                     input.name.trim(),
                     input.protocol.to_lowercase(),
@@ -194,7 +203,8 @@ impl Database {
                     input.username.trim(),
                     input.group_id,
                     tags_json,
-                    input.tunnel_id,
+                    if input.use_cloudflared { 1 } else { 0 },
+                    if input.prerouted_port { 1 } else { 0 },
                     input.notes,
                     if input.favorite { 1 } else { 0 },
                     now,
@@ -215,69 +225,6 @@ impl Database {
     pub fn delete_host(&self, id: String) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute("DELETE FROM hosts WHERE id = ?1", params![id])
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
-
-    pub fn list_tunnels(&self) -> Result<Vec<TunnelProfile>, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT id, name, mode, hostname, local_port, auto_start, notes, created_at
-                 FROM tunnels ORDER BY name ASC",
-            )
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map([], |row| {
-                let auto_int: i64 = row.get(5)?;
-                Ok(TunnelProfile {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    mode: row.get(2)?,
-                    hostname: row.get(3)?,
-                    local_port: row.get(4)?,
-                    auto_start: auto_int != 0,
-                    notes: row.get(6)?,
-                    created_at: row.get(7)?,
-                })
-            })
-            .map_err(|e| e.to_string())?;
-        rows.collect::<SqlResult<Vec<_>>>().map_err(|e| e.to_string())
-    }
-
-    pub fn create_tunnel(&self, input: CreateTunnelInput) -> Result<TunnelProfile, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let tunnel = TunnelProfile {
-            id: Uuid::new_v4().to_string(),
-            name: input.name.trim().to_string(),
-            mode: input.mode.to_lowercase(),
-            hostname: input.hostname.trim().to_string(),
-            local_port: input.local_port,
-            auto_start: input.auto_start,
-            notes: input.notes,
-            created_at: Utc::now().to_rfc3339(),
-        };
-        conn.execute(
-            "INSERT INTO tunnels (id, name, mode, hostname, local_port, auto_start, notes, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![
-                tunnel.id,
-                tunnel.name,
-                tunnel.mode,
-                tunnel.hostname,
-                tunnel.local_port,
-                if tunnel.auto_start { 1 } else { 0 },
-                tunnel.notes,
-                tunnel.created_at,
-            ],
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(tunnel)
-    }
-
-    pub fn delete_tunnel(&self, id: String) -> Result<(), String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        conn.execute("DELETE FROM tunnels WHERE id = ?1", params![id])
             .map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -684,6 +631,18 @@ fn apply_v2_schema(conn: &Connection) -> SqlResult<()> {
         );
 
         PRAGMA user_version = 2;
+        COMMIT;
+        ",
+    )
+}
+
+fn apply_v3_schema(conn: &Connection) -> SqlResult<()> {
+    conn.execute_batch(
+        "
+        BEGIN;
+        ALTER TABLE hosts ADD COLUMN use_cloudflared INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE hosts ADD COLUMN prerouted_port INTEGER NOT NULL DEFAULT 1;
+        PRAGMA user_version = 3;
         COMMIT;
         ",
     )
