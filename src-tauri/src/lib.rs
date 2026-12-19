@@ -8,8 +8,9 @@ use tauri::{AppHandle, Manager, State};
 
 use db::Database;
 use models::{
-    AppInfo, CloudflareStatus, CreateHostInput, CreateTunnelInput, HostEntry, HostGroup,
-    TunnelProfile,
+    AppInfo, CloudflareStatus, ConnectionLog, CreateHostInput, CreateKeychainInput,
+    CreatePortForwardInput, CreateSnippetInput, CreateTunnelInput, HostEntry, HostGroup,
+    KeychainItem, KnownHost, PortForward, Snippet, TunnelProfile,
 };
 use pty::PtyManager;
 
@@ -80,6 +81,89 @@ fn create_tunnel(
 #[tauri::command]
 fn delete_tunnel(state: State<AppState>, id: String) -> Result<(), String> {
     state.db.delete_tunnel(id)
+}
+
+#[tauri::command]
+fn list_keychain(state: State<AppState>) -> Result<Vec<KeychainItem>, String> {
+    state.db.list_keychain()
+}
+
+#[tauri::command]
+fn create_keychain_item(
+    state: State<AppState>,
+    input: CreateKeychainInput,
+) -> Result<KeychainItem, String> {
+    state.db.create_keychain_item(input)
+}
+
+#[tauri::command]
+fn delete_keychain_item(state: State<AppState>, id: String) -> Result<(), String> {
+    state.db.delete_keychain_item(id)
+}
+
+#[tauri::command]
+fn list_port_forwards(state: State<AppState>) -> Result<Vec<PortForward>, String> {
+    state.db.list_port_forwards()
+}
+
+#[tauri::command]
+fn create_port_forward(
+    state: State<AppState>,
+    input: CreatePortForwardInput,
+) -> Result<PortForward, String> {
+    state.db.create_port_forward(input)
+}
+
+#[tauri::command]
+fn delete_port_forward(state: State<AppState>, id: String) -> Result<(), String> {
+    state.db.delete_port_forward(id)
+}
+
+#[tauri::command]
+fn list_snippets(state: State<AppState>) -> Result<Vec<Snippet>, String> {
+    state.db.list_snippets()
+}
+
+#[tauri::command]
+fn create_snippet(state: State<AppState>, input: CreateSnippetInput) -> Result<Snippet, String> {
+    state.db.create_snippet(input)
+}
+
+#[tauri::command]
+fn delete_snippet(state: State<AppState>, id: String) -> Result<(), String> {
+    state.db.delete_snippet(id)
+}
+
+#[tauri::command]
+fn list_known_hosts(state: State<AppState>) -> Result<Vec<KnownHost>, String> {
+    state.db.list_known_hosts()
+}
+
+#[tauri::command]
+fn delete_known_host(state: State<AppState>, id: String) -> Result<(), String> {
+    state.db.delete_known_host(id)
+}
+
+#[tauri::command]
+fn list_logs(state: State<AppState>) -> Result<Vec<ConnectionLog>, String> {
+    state.db.list_logs()
+}
+
+#[tauri::command]
+fn append_log(
+    state: State<AppState>,
+    host_name: String,
+    protocol: String,
+    target: String,
+    status: String,
+    message: String,
+) -> Result<ConnectionLog, String> {
+    state.db.append_log(host_name, protocol, target, status, message)
+}
+
+#[tauri::command]
+fn clear_logs(state: State<AppState>) -> Result<(), String> {
+    state.db.clear_logs()
 }
 
 #[tauri::command]
@@ -155,6 +239,20 @@ pub fn run() {
             list_tunnels,
             create_tunnel,
             delete_tunnel,
+            list_keychain,
+            create_keychain_item,
+            delete_keychain_item,
+            list_port_forwards,
+            create_port_forward,
+            delete_port_forward,
+            list_snippets,
+            create_snippet,
+            delete_snippet,
+            list_known_hosts,
+            delete_known_host,
+            list_logs,
+            append_log,
+            clear_logs,
             get_settings,
             set_setting,
             get_cloudflare_status,

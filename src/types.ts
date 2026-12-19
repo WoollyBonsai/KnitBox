@@ -9,6 +9,8 @@ export type Protocol =
   | "browser"
   | "local";
 
+export type ThemeMode = "light" | "dark";
+
 export interface HostGroup {
   id: string;
   name: string;
@@ -66,6 +68,84 @@ export interface CreateTunnelInput {
   notes: string;
 }
 
+export interface KeychainItem {
+  id: string;
+  label: string;
+  kind: "password" | "ssh_key" | "certificate";
+  username: string;
+  publicKey: string;
+  fingerprint: string;
+  notes: string;
+  createdAt: string;
+}
+
+export interface CreateKeychainInput {
+  label: string;
+  kind: "password" | "ssh_key" | "certificate";
+  username: string;
+  publicKey: string;
+  fingerprint: string;
+  notes: string;
+}
+
+export interface PortForward {
+  id: string;
+  label: string;
+  direction: "local" | "remote" | "dynamic";
+  bindHost: string;
+  bindPort: number;
+  targetHost: string;
+  targetPort: number;
+  hostId: string | null;
+  createdAt: string;
+}
+
+export interface CreatePortForwardInput {
+  label: string;
+  direction: "local" | "remote" | "dynamic";
+  bindHost: string;
+  bindPort: number;
+  targetHost: string;
+  targetPort: number;
+  hostId: string | null;
+}
+
+export interface Snippet {
+  id: string;
+  name: string;
+  command: string;
+  tags: string[];
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateSnippetInput {
+  name: string;
+  command: string;
+  tags: string[];
+  notes: string;
+}
+
+export interface KnownHost {
+  id: string;
+  hostname: string;
+  port: number;
+  keyType: string;
+  fingerprint: string;
+  addedAt: string;
+}
+
+export interface ConnectionLog {
+  id: string;
+  hostName: string;
+  protocol: string;
+  target: string;
+  status: string;
+  message: string;
+  createdAt: string;
+}
+
 export interface CloudflareStatus {
   cloudflaredFound: boolean;
   cloudflaredPath: string | null;
@@ -93,17 +173,21 @@ export interface AppInfo {
 
 export type NavSection =
   | "hosts"
-  | "tunnels"
-  | "sftp"
+  | "keychain"
+  | "port_forwarding"
+  | "snippets"
+  | "known_hosts"
+  | "logs"
+  | "cloudflare"
   | "browser"
   | "x11"
-  | "settings"
-  | "terms";
+  | "terms"
+  | "settings";
 
-export interface TerminalTab {
+export interface SessionTab {
   id: string;
   title: string;
-  kind: "local-pty" | "placeholder";
+  kind: "local-pty" | "sftp" | "placeholder";
   shellCommand?: string;
   protocol: Protocol;
   subtitle?: string;

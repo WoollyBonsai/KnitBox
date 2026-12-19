@@ -2,10 +2,18 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   AppInfo,
   CloudflareStatus,
+  ConnectionLog,
   CreateHostInput,
+  CreateKeychainInput,
+  CreatePortForwardInput,
+  CreateSnippetInput,
   CreateTunnelInput,
   HostEntry,
   HostGroup,
+  KeychainItem,
+  KnownHost,
+  PortForward,
+  Snippet,
   TunnelProfile,
 } from "./types";
 
@@ -24,6 +32,38 @@ export const api = {
   createTunnel: (input: CreateTunnelInput) =>
     invoke<TunnelProfile>("create_tunnel", { input }),
   deleteTunnel: (id: string) => invoke<void>("delete_tunnel", { id }),
+  listKeychain: () => invoke<KeychainItem[]>("list_keychain"),
+  createKeychainItem: (input: CreateKeychainInput) =>
+    invoke<KeychainItem>("create_keychain_item", { input }),
+  deleteKeychainItem: (id: string) =>
+    invoke<void>("delete_keychain_item", { id }),
+  listPortForwards: () => invoke<PortForward[]>("list_port_forwards"),
+  createPortForward: (input: CreatePortForwardInput) =>
+    invoke<PortForward>("create_port_forward", { input }),
+  deletePortForward: (id: string) =>
+    invoke<void>("delete_port_forward", { id }),
+  listSnippets: () => invoke<Snippet[]>("list_snippets"),
+  createSnippet: (input: CreateSnippetInput) =>
+    invoke<Snippet>("create_snippet", { input }),
+  deleteSnippet: (id: string) => invoke<void>("delete_snippet", { id }),
+  listKnownHosts: () => invoke<KnownHost[]>("list_known_hosts"),
+  deleteKnownHost: (id: string) => invoke<void>("delete_known_host", { id }),
+  listLogs: () => invoke<ConnectionLog[]>("list_logs"),
+  appendLog: (
+    hostName: string,
+    protocol: string,
+    target: string,
+    status: string,
+    message: string,
+  ) =>
+    invoke<ConnectionLog>("append_log", {
+      hostName,
+      protocol,
+      target,
+      status,
+      message,
+    }),
+  clearLogs: () => invoke<void>("clear_logs"),
   getSettings: () => invoke<Record<string, string>>("get_settings"),
   setSetting: (key: string, value: string) =>
     invoke<void>("set_setting", { key, value }),

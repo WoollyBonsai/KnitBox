@@ -1,18 +1,84 @@
 @import "tailwindcss";
 
-:root {
-  --kb-bg-app: #0e111a;
-  --kb-bg-sidebar: #141824;
-  --kb-bg-surface: #1a2030;
-  --kb-bg-elevated: #21283c;
-  --kb-border: #283148;
-  --kb-text-primary: #e6eaf5;
-  --kb-text-secondary: #8c96b2;
-  --kb-accent: #00b894;
-  --kb-accent-indigo: #5b6cff;
-  --kb-accent-hover: #00d1a8;
-  --kb-danger: #ef5350;
-  --kb-warning: #f5b942;
+/*
+ * Authentic Termius-inspired theme tokens
+ * Signature look: dark charcoal-navy top titlebar ALWAYS,
+ * crisp white sidebar + cool light canvas in Light mode,
+ * deep layered slate in Dark mode, Termius blue (#1085ee) primary CTA.
+ */
+:root,
+[data-theme="light"] {
+  --t-titlebar: #1d202e;
+  --t-titlebar-tab: #313548;
+  --t-titlebar-hover: #292d3e;
+  --t-titlebar-text: #f1f4f9;
+  --t-titlebar-muted: #98a0b5;
+  --t-titlebar-border: #2a2e40;
+
+  --t-sidebar: #ffffff;
+  --t-toolbar: #ffffff;
+  --t-canvas: #f2f4f7;
+  --t-surface: #ffffff;
+  --t-surface-elevated: #f8f9fb;
+  --t-input-bg: #eef1f5;
+  --t-control-bg: #dfe4ec;
+  --t-hover: #ebeef3;
+  --t-active-pill: #e8edf3;
+
+  --t-border: #e2e6ee;
+  --t-border-strong: #cdd3df;
+
+  --t-text: #161923;
+  --t-text-secondary: #4e566a;
+  --t-text-muted: #7f889c;
+
+  --t-accent: #1085ee;
+  --t-accent-hover: #0a74d4;
+  --t-accent-soft: rgba(16, 133, 238, 0.12);
+
+  --t-success: #16a34a;
+  --t-danger: #e5484d;
+  --t-warning: #d97706;
+
+  --t-shimmer-a: #e9edf3;
+  --t-shimmer-b: #f4f6f9;
+}
+
+[data-theme="dark"] {
+  --t-titlebar: #151822;
+  --t-titlebar-tab: #272b3b;
+  --t-titlebar-hover: #1f2331;
+  --t-titlebar-text: #f0f3f9;
+  --t-titlebar-muted: #8a93ab;
+  --t-titlebar-border: #232737;
+
+  --t-sidebar: #1a1e29;
+  --t-toolbar: #1d212e;
+  --t-canvas: #12151e;
+  --t-surface: #1b1f2c;
+  --t-surface-elevated: #232838;
+  --t-input-bg: #252a3a;
+  --t-control-bg: #31374c;
+  --t-hover: #262c3e;
+  --t-active-pill: #2a3044;
+
+  --t-border: #292f42;
+  --t-border-strong: #394159;
+
+  --t-text: #eef1f7;
+  --t-text-secondary: #a2abc2;
+  --t-text-muted: #6f7891;
+
+  --t-accent: #1890ff;
+  --t-accent-hover: #3ca0ff;
+  --t-accent-soft: rgba(24, 144, 255, 0.16);
+
+  --t-success: #22c55e;
+  --t-danger: #f05a5b;
+  --t-warning: #f59e0b;
+
+  --t-shimmer-a: #222736;
+  --t-shimmer-b: #2c3346;
 }
 
 html,
@@ -20,12 +86,34 @@ body,
 #root {
   height: 100%;
   width: 100%;
-  background: var(--kb-bg-app);
-  color: var(--kb-text-primary);
+  background: var(--t-canvas);
+  color: var(--t-text);
   font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 
-/* Crisp custom scrollbars matching Termius dark theme */
+.kb-drag-region {
+  -webkit-app-region: drag;
+}
+.kb-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+@keyframes kbShimmer {
+  0% { background-position: -240% 0; }
+  100% { background-position: 240% 0; }
+}
+.kb-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--t-shimmer-a) 25%,
+    var(--t-shimmer-b) 50%,
+    var(--t-shimmer-a) 75%
+  );
+  background-size: 240% 100%;
+  animation: kbShimmer 1.35s ease-in-out infinite;
+}
+
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -34,17 +122,14 @@ body,
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #2b344d;
+  background: var(--t-border-strong);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #3a4668;
+  background: var(--t-text-muted);
 }
 
 .xterm {
-  padding: 10px 12px;
+  padding: 10px 14px;
   height: 100%;
-}
-.xterm-viewport {
-  background-color: #0e111a !important;
 }
