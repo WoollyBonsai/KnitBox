@@ -7,14 +7,13 @@ import type {
   CreateKeychainInput,
   CreatePortForwardInput,
   CreateSnippetInput,
-  CreateTunnelInput,
   HostEntry,
   HostGroup,
   KeychainItem,
   KnownHost,
   PortForward,
   Snippet,
-  TunnelProfile,
+  TunnelSessionInfo,
 } from "./types";
 
 export const api = {
@@ -28,10 +27,20 @@ export const api = {
   updateHost: (id: string, input: CreateHostInput) =>
     invoke<HostEntry>("update_host", { id, input }),
   deleteHost: (id: string) => invoke<void>("delete_host", { id }),
-  listTunnels: () => invoke<TunnelProfile[]>("list_tunnels"),
-  createTunnel: (input: CreateTunnelInput) =>
-    invoke<TunnelProfile>("create_tunnel", { input }),
-  deleteTunnel: (id: string) => invoke<void>("delete_tunnel", { id }),
+  startCloudflaredTunnel: (
+    sessionKey: string,
+    hostname: string,
+    protocol: string,
+    customPort: number | null,
+  ) =>
+    invoke<TunnelSessionInfo>("start_cloudflared_tunnel", {
+      sessionKey,
+      hostname,
+      protocol,
+      customPort,
+    }),
+  stopCloudflaredTunnel: (sessionKey: string) =>
+    invoke<void>("stop_cloudflared_tunnel", { sessionKey }),
   listKeychain: () => invoke<KeychainItem[]>("list_keychain"),
   createKeychainItem: (input: CreateKeychainInput) =>
     invoke<KeychainItem>("create_keychain_item", { input }),

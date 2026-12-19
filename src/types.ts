@@ -27,7 +27,8 @@ export interface HostEntry {
   username: string;
   groupId: string | null;
   tags: string[];
-  tunnelId: string | null;
+  useCloudflared: boolean;
+  preroutedPort: boolean;
   notes: string;
   favorite: boolean;
   lastConnectedAt: string | null;
@@ -43,29 +44,17 @@ export interface CreateHostInput {
   username: string;
   groupId: string | null;
   tags: string[];
-  tunnelId: string | null;
+  useCloudflared: boolean;
+  preroutedPort: boolean;
   notes: string;
   favorite: boolean;
 }
 
-export interface TunnelProfile {
-  id: string;
-  name: string;
-  mode: "tcp" | "udp" | "http" | "ssh" | "rdp";
-  hostname: string;
+export interface TunnelSessionInfo {
+  sessionKey: string;
+  localHost: string;
   localPort: number;
-  autoStart: boolean;
-  notes: string;
-  createdAt: string;
-}
-
-export interface CreateTunnelInput {
-  name: string;
-  mode: "tcp" | "udp" | "http" | "ssh" | "rdp";
   hostname: string;
-  localPort: number;
-  autoStart: boolean;
-  notes: string;
 }
 
 export interface KeychainItem {
@@ -178,7 +167,6 @@ export type NavSection =
   | "snippets"
   | "known_hosts"
   | "logs"
-  | "cloudflare"
   | "browser"
   | "x11"
   | "terms"
@@ -191,6 +179,8 @@ export interface SessionTab {
   shellCommand?: string;
   protocol: Protocol;
   subtitle?: string;
+  routedEndpoint?: string;
+  tunnelSessionKey?: string;
   host?: HostEntry;
 }
 

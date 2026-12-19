@@ -6,7 +6,6 @@ import {
   Box,
   ChevronDown,
   Clock,
-  Cloud,
   CloudOff,
   Code2,
   Fingerprint,
@@ -21,16 +20,12 @@ import {
   Moon,
   Pencil,
   Plus,
-  RefreshCw,
   ScrollText,
   Server,
   Settings,
-  Shield,
-  ShieldCheck,
   Square,
   Sun,
   Tag,
-  Terminal as TerminalIcon,
   Trash2,
   Usb,
   X,
@@ -47,6 +42,12 @@ import {
   SnippetsView,
 } from "./components/VaultViews";
 import {
+  CloudflareIcon,
+  ProtocolIcon,
+  ShellIcon,
+  WarpBadgeIcon,
+} from "./components/icons/BrandIcons";
+import {
   CardSkeletonGrid,
   HoldToConfirmButton,
   LiquidHeart,
@@ -59,6 +60,7 @@ import {
   TapPill,
   VelocityTiltCard,
 } from "./components/motion/primitives";
+import { TERMINAL_THEMES, getTerminalTheme } from "./data/terminalThemes";
 import { TERMS_VERSION } from "./data/termsContent";
 import type {
   AppInfo,
@@ -75,35 +77,29 @@ import type {
   SessionTab,
   Snippet,
   ThemeMode,
-  TunnelProfile,
 } from "./types";
 import { DEFAULT_PORTS } from "./types";
-
-const PROTO_BADGE: Record<Protocol, string> = {
-  ssh: "bg-[#1085ee]/12 text-[#1085ee]",
-  sftp: "bg-[#6366f1]/12 text-[#6366f1]",
-  ftp: "bg-[#6366f1]/12 text-[#6366f1]",
-  rdp: "bg-[#0ea5e9]/12 text-[#0284c7]",
-  vnc: "bg-[#a855f7]/12 text-[#9333ea]",
-  telnet: "bg-[#f59e0b]/12 text-[#d97706]",
-  serial: "bg-[#f59e0b]/12 text-[#d97706]",
-  browser: "bg-[#14b8a6]/12 text-[#0d9488]",
-  local: "bg-[#64748b]/15 text-[#475569]",
-};
 
 function parseQuickConnect(raw: string): {
   protocol: Protocol;
   username: string;
   hostname: string;
   port: number;
+  useCloudflared: boolean;
 } | null {
   const input = raw.trim();
   if (!input) return null;
   let cleaned = input;
   let protocol: Protocol = "ssh";
+  let useCloudflared = false;
+
+  if (/^(cf|cloudflared)\s+/i.test(cleaned)) {
+    useCloudflared = true;
+    cleaned = cleaned.replace(/^(cf|cloudflared)\s+/i, "").trim();
+  }
 
   if (/^https?:\/\//i.test(cleaned)) {
-    return { protocol: "browser", username: "", hostname: cleaned, port: 443 };
+    return { protocol: "browser", username: "", hostname: cleaned, port: 443, useCloudflared };
   }
   const prefixMatch = cleaned.match(/^(ssh|sftp|ftp|rdp|vnc|telnet)\s+(.+)$/i);
   if (prefixMatch) {
@@ -133,11 +129,12 @@ function parseQuickConnect(raw: string): {
 
   const hostname = cleaned.split(/\s+/)[0] ?? "";
   if (!hostname) return null;
-  return { protocol, username, hostname, port };
+  return { protocol, username, hostname, port, useCloudflared };
 }
 
 export default function App() {
   const [theme, setTheme] = useState<ThemeMode>("light");
+  const [terminalThemeId, setTerminalThemeId] = useState("termius-dark");
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [nav, setNav] = useState<NavSection>("hosts");
   const [sectionLoading, setSectionLoading] = useState(false);
@@ -145,7 +142,6 @@ export default function App() {
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [groups, setGroups] = useState<HostGroup[]>([]);
   const [hosts, setHosts] = useState<HostEntry[]>([]);
-  const [tunnels, setTunnels] = useState<TunnelProfile[]>([]);
   const [keychain, setKeychain] = useState<KeychainItem[]>([]);
   const [portForwards, setPortForwards] = useState<PortForward[]>([]);
   const [snippets, setSnippets] = useState<Snippet[]>([]);
@@ -182,17 +178,6 @@ export default function App() {
   const [tabs, setTabs] = useState<SessionTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>("__vault__");
 
-  // Tunnel form
-  const [tunnelForm, setTunnelForm] = useState({
-    name: "",
-    mode: "tcp" as TunnelProfile["mode"],
-    hostname: "",
-    localPort: 2222,
-    autoStart: true,
-    notes: "",
-  });
-  const [tunnelSaveState, setTunnelSaveState] = useState<"idle" | "loading" | "done">("idle");
-
   const [bootLoaded, setBootLoaded] = useState(false);
 
   const applyTheme = useCallback((next: ThemeMode) => {
@@ -209,6 +194,15 @@ export default function App() {
       // ignore
     }
   }, [theme, applyTheme]);
+
+  const selectTerminalTheme = useCallback(async (id: string) => {
+    setTerminalThemeId(id);
+    try {
+      await api.setSetting("terminal_theme", id);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const refreshCloudflare = useCallback(async () => {
     try {
@@ -242,11 +236,10 @@ export default function App() {
     document.documentElement.setAttribute("data-theme", "light");
     const boot = async () => {
       try {
-        const [info, g, h, t, kc, pf, sn, kh, lg, s] = await Promise.all([
+        const [info, g, h, kc, pf, sn, kh, lg, s] = await Promise.all([
           api.getAppInfo(),
           api.listGroups(),
           api.listHosts(),
-          api.listTunnels(),
           api.listKeychain(),
           api.listPortForwards(),
           api.listSnippets(),
@@ -257,7 +250,6 @@ export default function App() {
         setAppInfo(info);
         setGroups(g);
         setHosts(h);
-        setTunnels(t);
         setKeychain(kc);
         setPortForwards(pf);
         setSnippets(sn);
@@ -266,6 +258,9 @@ export default function App() {
         setSettings(s);
         if (s["theme"] === "dark" || s["theme"] === "light") {
           applyTheme(s["theme"]);
+        }
+        if (s["terminal_theme"]) {
+          setTerminalThemeId(s["terminal_theme"]);
         }
       } finally {
         setBootLoaded(true);
@@ -280,7 +275,7 @@ export default function App() {
     if (next === nav) return;
     setSectionLoading(true);
     setNav(next);
-    window.setTimeout(() => setSectionLoading(false), 180);
+    window.setTimeout(() => setSectionLoading(false), 150);
   };
 
   const acceptedTerms = settings["terms_accepted_version"] ?? null;
@@ -298,7 +293,7 @@ export default function App() {
       { id, title: label, kind: "local-pty", shellCommand: command, protocol: "local" },
     ]);
     setActiveTabId(id);
-    void logEvent(label, "local", command, "started", "Opened local PTY terminal");
+    void logEvent(label, "local", command, "started", "Local shell");
   };
 
   const openSftpTab = () => {
@@ -310,34 +305,90 @@ export default function App() {
     const id = "sftp-main";
     setTabs((prev) => [
       ...prev,
-      { id, title: "SFTP", kind: "sftp", protocol: "sftp", subtitle: "Dual-pane file manager" },
+      { id, title: "SFTP", kind: "sftp", protocol: "sftp" },
     ]);
     setActiveTabId(id);
   };
 
-  const openHostTab = (host: HostEntry) => {
+  const openHostTab = async (host: HostEntry) => {
     if (host.protocol === "local") {
       openLocalShell(host.name, host.hostname || "powershell.exe");
       return;
     }
-    const id = `host-${crypto.randomUUID()}`;
-    const target = `${host.username ? `${host.username}@` : ""}${host.hostname}${
-      host.port ? `:${host.port}` : ""
-    }`;
+
+    const tabId = `host-${crypto.randomUUID()}`;
+    let routedEndpoint = `${host.hostname}${host.port ? `:${host.port}` : ""}`;
+    let tunnelSessionKey: string | undefined;
+
+    if (host.useCloudflared) {
+      try {
+        const key = tabId;
+        const customPort = !host.preroutedPort && host.port > 0 ? host.port : null;
+        const info = await api.startCloudflaredTunnel(
+          key,
+          host.hostname,
+          host.protocol,
+          customPort,
+        );
+        tunnelSessionKey = info.sessionKey;
+        routedEndpoint = `${info.localHost}:${info.localPort}`;
+        void logEvent(
+          host.name,
+          host.protocol,
+          `${host.hostname} -> ${routedEndpoint}`,
+          "tunnel-ready",
+          `cloudflared bound local port ${info.localPort}`,
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        void logEvent(host.name, host.protocol, host.hostname, "error", msg);
+        setWarpError(msg);
+        return;
+      }
+    } else {
+      void logEvent(host.name, host.protocol, routedEndpoint, "queued", "Direct connection");
+    }
+
     setTabs((prev) => [
       ...prev,
-      { id, title: host.name, kind: "placeholder", protocol: host.protocol, subtitle: target, host },
+      {
+        id: tabId,
+        title: host.name,
+        kind: "placeholder",
+        protocol: host.protocol,
+        subtitle: `${host.username ? `${host.username}@` : ""}${host.hostname}`,
+        routedEndpoint,
+        tunnelSessionKey,
+        host,
+      },
     ]);
-    setActiveTabId(id);
-    void logEvent(host.name, host.protocol, target, "queued", "Opened session tab (native driver pending)");
+    setActiveTabId(tabId);
   };
 
-  const handleQuickConnect = (e: React.FormEvent) => {
+  const handleQuickConnect = async (e: React.FormEvent) => {
     e.preventDefault();
     const parsed = parseQuickConnect(quickConnect);
     if (!parsed) return;
     const id = `qc-${crypto.randomUUID()}`;
-    const target = `${parsed.username ? `${parsed.username}@` : ""}${parsed.hostname}:${parsed.port}`;
+    let routedEndpoint = `${parsed.hostname}:${parsed.port}`;
+    let tunnelSessionKey: string | undefined;
+
+    if (parsed.useCloudflared) {
+      try {
+        const info = await api.startCloudflaredTunnel(
+          id,
+          parsed.hostname,
+          parsed.protocol,
+          null,
+        );
+        tunnelSessionKey = info.sessionKey;
+        routedEndpoint = `${info.localHost}:${info.localPort}`;
+      } catch (err) {
+        setWarpError(err instanceof Error ? err.message : String(err));
+        return;
+      }
+    }
+
     setTabs((prev) => [
       ...prev,
       {
@@ -345,15 +396,21 @@ export default function App() {
         title: parsed.hostname,
         kind: "placeholder",
         protocol: parsed.protocol,
-        subtitle: target,
+        subtitle: `${parsed.username ? `${parsed.username}@` : ""}${parsed.hostname}`,
+        routedEndpoint,
+        tunnelSessionKey,
       },
     ]);
     setActiveTabId(id);
-    void logEvent(parsed.hostname, parsed.protocol, target, "queued", "Quick connect launched");
+    void logEvent(parsed.hostname, parsed.protocol, routedEndpoint, "queued", "Quick connect");
     setQuickConnect("");
   };
 
   const closeTab = (id: string) => {
+    const closing = tabs.find((t) => t.id === id);
+    if (closing?.tunnelSessionKey) {
+      void api.stopCloudflaredTunnel(closing.tunnelSessionKey);
+    }
     setTabs((prev) => {
       const next = prev.filter((t) => t.id !== id);
       if (activeTabId === id) {
@@ -386,8 +443,9 @@ export default function App() {
       port: host.port,
       username: host.username,
       groupId: host.groupId,
+      useCloudflared: host.useCloudflared,
+      preroutedPort: host.preroutedPort,
       tags: host.tags,
-      tunnelId: host.tunnelId,
       notes: host.notes,
       favorite: !host.favorite,
     });
@@ -397,7 +455,7 @@ export default function App() {
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newGroupName.trim()) return;
-    const palette = ["#1085ee", "#16a34a", "#a855f7", "#f59e0b", "#ef4444"];
+    const palette = ["#1085ee", "#4f46e5", "#0284c7", "#7c3aed", "#b45309"];
     const color = palette[groups.length % palette.length];
     const created = await api.createGroup(newGroupName.trim(), color);
     setGroups((prev) => [...prev, created]);
@@ -424,24 +482,6 @@ export default function App() {
     } finally {
       setWarpBusy(false);
     }
-  };
-
-  const handleCreateTunnel = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!tunnelForm.name.trim() || !tunnelForm.hostname.trim()) return;
-    setTunnelSaveState("loading");
-    const created = await api.createTunnel(tunnelForm);
-    setTunnels((prev) => [...prev, created]);
-    setTunnelForm({
-      name: "",
-      mode: "tcp",
-      hostname: "",
-      localPort: 2222,
-      autoStart: true,
-      notes: "",
-    });
-    setTunnelSaveState("done");
-    window.setTimeout(() => setTunnelSaveState("idle"), 700);
   };
 
   const allTags = useMemo(
@@ -485,7 +525,6 @@ export default function App() {
   ];
 
   const extNav: { id: NavSection; label: string; icon: React.ReactNode }[] = [
-    { id: "cloudflare", label: "Cloudflare", icon: <Cloud className="h-4 w-4" /> },
     { id: "browser", label: "Browser", icon: <Globe className="h-4 w-4" /> },
     { id: "x11", label: "X11 Server", icon: <Monitor className="h-4 w-4" /> },
   ];
@@ -498,19 +537,18 @@ export default function App() {
       setPrefillAddress(emptyAddress.trim());
       setDrawerOpen(true);
       setContinueState("idle");
-    }, 180);
+    }, 160);
   };
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--t-canvas)] text-[var(--t-text)]">
       {/* ================================================================= */}
-      {/* TERMIUS-SIGNATURE DARK TOP TITLEBAR (always dark in both themes!) */}
+      {/* TITLEBAR (#282b3d from uploaded swatch) + WARP TOGGLE IN TOP BAR  */}
       {/* ================================================================= */}
       <header
         data-tauri-drag-region
         className="kb-drag-region relative z-40 flex h-[44px] shrink-0 items-center border-b border-[var(--t-titlebar-border)] bg-[var(--t-titlebar)] px-2 text-[var(--t-titlebar-text)]"
       >
-        {/* Hamburger Menu */}
         <div className="kb-no-drag relative mr-1.5">
           <button
             type="button"
@@ -529,7 +567,7 @@ export default function App() {
               }}
             />
             <MenuItem
-              label={theme === "light" ? "Switch to Dark theme" : "Switch to Light theme"}
+              label={theme === "light" ? "Dark UI" : "Light UI"}
               icon={theme === "light" ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
               onClick={() => {
                 void toggleTheme();
@@ -556,7 +594,7 @@ export default function App() {
           </OriginMenu>
         </div>
 
-        {/* Vaults Split Pill Tab */}
+        {/* Vaults Split Pill */}
         <div className="kb-no-drag relative mr-1.5 flex h-[30px] items-center rounded-lg bg-[var(--t-titlebar-tab)]">
           <button
             type="button"
@@ -580,14 +618,7 @@ export default function App() {
             <ChevronDown className="h-3.5 w-3.5" />
           </button>
 
-          <OriginMenu
-            open={vaultMenuOpen}
-            onClose={() => setVaultMenuOpen(false)}
-            origin="top left"
-          >
-            <div className="px-2.5 py-1 text-[10px] font-semibold tracking-wider text-[var(--t-text-muted)] uppercase">
-              Groups
-            </div>
+          <OriginMenu open={vaultMenuOpen} onClose={() => setVaultMenuOpen(false)} origin="top left">
             <MenuItem
               label={`All Hosts (${hosts.length})`}
               onClick={() => {
@@ -618,13 +649,13 @@ export default function App() {
           </OriginMenu>
         </div>
 
-        {/* Built-in SFTP Tab Pill */}
+        {/* SFTP Pill */}
         <button
           type="button"
           onClick={openSftpTab}
           className={`kb-no-drag mr-1.5 flex h-[30px] items-center gap-2 rounded-lg px-2.5 text-xs font-medium transition ${
             tabs.find((t) => t.id === activeTabId)?.kind === "sftp"
-              ? "bg-[#3d4258] text-white"
+              ? "bg-[#434966] text-white"
               : "bg-[var(--t-titlebar-tab)]/75 text-[var(--t-titlebar-muted)] hover:bg-[var(--t-titlebar-hover)] hover:text-white"
           }`}
         >
@@ -632,7 +663,7 @@ export default function App() {
           <span>SFTP</span>
         </button>
 
-        {/* Open Session Tabs */}
+        {/* Session Tabs */}
         <div className="kb-no-drag flex min-w-0 items-center gap-1 overflow-x-auto">
           {tabs
             .filter((t) => t.kind !== "sftp")
@@ -642,14 +673,19 @@ export default function App() {
                 <div
                   key={tab.id}
                   onClick={() => setActiveTabId(tab.id)}
-                  className={`flex h-[30px] max-w-[180px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs transition ${
+                  className={`flex h-[30px] max-w-[190px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs transition ${
                     isActive
-                      ? "bg-[#3d4258] text-white"
-                      : "bg-[var(--t-titlebar-tab)]/50 text-[var(--t-titlebar-muted)] hover:bg-[var(--t-titlebar-hover)] hover:text-white"
+                      ? "bg-[#434966] text-white"
+                      : "bg-[var(--t-titlebar-tab)]/60 text-[var(--t-titlebar-muted)] hover:bg-[var(--t-titlebar-hover)] hover:text-white"
                   }`}
                 >
-                  <TerminalIcon className="h-3 w-3 shrink-0" />
+                  {tab.kind === "local-pty" ? (
+                    <ShellIcon id={tab.title.toLowerCase().includes("cmd") ? "cmd" : "pwsh"} className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <ProtocolIcon protocol={tab.protocol} className="h-3.5 w-3.5 shrink-0" />
+                  )}
                   <span className="truncate">{tab.title}</span>
+                  {tab.tunnelSessionKey && <CloudflareIcon className="h-3.5 w-3.5 shrink-0" />}
                   <button
                     type="button"
                     onClick={(e) => {
@@ -665,7 +701,7 @@ export default function App() {
             })}
         </div>
 
-        {/* + New Tab Button */}
+        {/* + Tab Menu */}
         <div className="kb-no-drag relative ml-1">
           <MagneticButton
             strength={0.22}
@@ -675,16 +711,12 @@ export default function App() {
           >
             <Plus className="h-4 w-4" />
           </MagneticButton>
-          <OriginMenu
-            open={newTabMenuOpen}
-            onClose={() => setNewTabMenuOpen(false)}
-            origin="top left"
-          >
+          <OriginMenu open={newTabMenuOpen} onClose={() => setNewTabMenuOpen(false)} origin="top left">
             {appInfo?.availableShells.map((sh) => (
               <MenuItem
                 key={sh.id}
-                icon={<TerminalIcon className="h-3.5 w-3.5" />}
-                label={`Local: ${sh.label}`}
+                icon={<ShellIcon id={sh.id} className="h-3.5 w-3.5" />}
+                label={sh.label}
                 onClick={() => {
                   openLocalShell(sh.label, sh.command);
                   setNewTabMenuOpen(false);
@@ -694,7 +726,7 @@ export default function App() {
             <div className="my-1 border-t border-[var(--t-border)]" />
             <MenuItem
               icon={<Plus className="h-3.5 w-3.5" />}
-              label="New Host..."
+              label="New Host"
               onClick={() => {
                 setEditingHost(null);
                 setPrefillAddress("");
@@ -702,43 +734,32 @@ export default function App() {
                 setNewTabMenuOpen(false);
               }}
             />
-            <MenuItem
-              icon={<Cloud className="h-3.5 w-3.5" />}
-              label="Cloudflare Tunnels"
-              onClick={() => {
-                switchSection("cloudflare");
-                setNewTabMenuOpen(false);
-              }}
-            />
           </OriginMenu>
         </div>
 
-        {/* Drag Spacer */}
         <div className="flex-1" />
 
-        {/* Right Window Controls + Live WARP Indicator */}
-        <div className="kb-no-drag flex items-center gap-0.5">
-          <button
-            type="button"
-            title={
-              cfStatus?.warpFound
-                ? `WARP ${cfStatus.warpConnected ? "Connected" : "Disconnected"}`
-                : "WARP not installed"
-            }
-            onClick={() => switchSection("cloudflare")}
-            className={`mr-2 flex h-7 w-7 items-center justify-center rounded-lg transition ${
-              cfStatus?.warpConnected
-                ? "bg-[#22c55e]/20 text-[#4ade80]"
-                : "text-[var(--t-titlebar-muted)] hover:bg-[var(--t-titlebar-hover)] hover:text-white"
-            }`}
-          >
-            {cfStatus?.warpConnected ? (
-              <ShieldCheck className="h-4 w-4" />
-            ) : (
-              <Shield className="h-4 w-4" />
-            )}
-          </button>
+        {/* TOP NAVBAR WARP TOGGLE (Colorblind-safe: Icon + Text + Toggle!) */}
+        <div className="kb-no-drag mr-2 flex items-center gap-2 rounded-lg border border-white/12 bg-[var(--t-titlebar-tab)] px-2.5 py-1">
+          <WarpBadgeIcon connected={Boolean(cfStatus?.warpConnected)} className="h-4 w-4" />
+          <span className="text-[11px] font-semibold tracking-wide text-white">
+            {cfStatus?.warpFound
+              ? cfStatus.warpConnected
+                ? "WARP ON"
+                : "WARP OFF"
+              : "NO WARP"}
+          </span>
+          <SquashToggle
+            checked={Boolean(cfStatus?.warpConnected)}
+            disabled={!cfStatus?.warpFound || warpBusy}
+            onChange={(next) => void handleToggleWarp(next)}
+            size="sm"
+            ariaLabel="Toggle Cloudflare WARP"
+          />
+        </div>
 
+        {/* Window Controls */}
+        <div className="kb-no-drag flex items-center gap-0.5">
           <button
             type="button"
             aria-label="Minimize"
@@ -759,15 +780,25 @@ export default function App() {
             type="button"
             aria-label="Close"
             onClick={() => void appWindow().close()}
-            className="flex h-8 w-9 items-center justify-center rounded-md text-[var(--t-titlebar-muted)] hover:bg-[#e5484d] hover:text-white"
+            className="flex h-8 w-9 items-center justify-center rounded-md text-[var(--t-titlebar-muted)] hover:bg-[#dc2626] hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
       </header>
 
+      {/* WARP / Tunnel Error Banner if triggered */}
+      {warpError && (
+        <div className="flex items-center justify-between border-b border-[var(--t-danger)]/30 bg-[var(--t-danger)]/10 px-4 py-1.5 text-xs text-[var(--t-danger)]">
+          <span>{warpError}</span>
+          <button type="button" onClick={() => setWarpError(null)}>
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* ================================================================= */}
-      {/* BODY: Wide Termius Sidebar + Content Area                         */}
+      {/* BODY: Lighter Sidebar (#fff) vs Deeper Canvas (#e6eaf0)           */}
       {/* ================================================================= */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <AnimatePresence initial={false}>
@@ -777,7 +808,7 @@ export default function App() {
               animate={{ width: 216, opacity: 1 }}
               exit={{ width: 0, opacity: 0 }}
               transition={{ type: "spring", stiffness: 420, damping: 38 }}
-              className="flex shrink-0 flex-col overflow-hidden border-r border-[var(--t-border)] bg-[var(--t-sidebar)]"
+              className="flex shrink-0 flex-col overflow-hidden border-r border-[var(--t-border)] bg-[var(--t-sidebar)] shadow-[1px_0_0_var(--t-border)]"
             >
               <div className="flex w-[216px] flex-1 flex-col p-2.5">
                 <div className="space-y-0.5">
@@ -797,7 +828,7 @@ export default function App() {
                         {active && (
                           <TapPill
                             layoutId="sidebar-pill"
-                            className="rounded-lg bg-[var(--t-active-pill)]"
+                            className="rounded-lg border border-[var(--t-border)] bg-[var(--t-active-pill)]"
                           />
                         )}
                         <span className="relative z-10">{item.icon}</span>
@@ -809,9 +840,6 @@ export default function App() {
 
                 <div className="my-3 border-t border-[var(--t-border)]" />
 
-                <div className="mb-1 px-3 text-[10px] font-semibold tracking-wider text-[var(--t-text-muted)] uppercase">
-                  KnitBox
-                </div>
                 <div className="space-y-0.5">
                   {extNav.map((item) => {
                     const active = nav === item.id;
@@ -829,7 +857,7 @@ export default function App() {
                         {active && (
                           <TapPill
                             layoutId="sidebar-pill"
-                            className="rounded-lg bg-[var(--t-active-pill)]"
+                            className="rounded-lg border border-[var(--t-border)] bg-[var(--t-active-pill)]"
                           />
                         )}
                         <span className="relative z-10">{item.icon}</span>
@@ -840,7 +868,6 @@ export default function App() {
                 </div>
 
                 <div className="mt-auto space-y-1 border-t border-[var(--t-border)] pt-3">
-                  {/* Toggle Squash Theme Switch */}
                   <div className="flex items-center justify-between px-3 py-1.5 text-xs text-[var(--t-text-secondary)]">
                     <span className="flex items-center gap-2 font-medium">
                       {theme === "dark" ? (
@@ -848,20 +875,20 @@ export default function App() {
                       ) : (
                         <Sun className="h-3.5 w-3.5" />
                       )}
-                      {theme === "dark" ? "Dark" : "Light"}
+                      {theme === "dark" ? "Dark UI" : "Light UI"}
                     </span>
                     <SquashToggle
                       checked={theme === "dark"}
                       onChange={() => void toggleTheme()}
                       size="sm"
-                      ariaLabel="Toggle dark theme"
+                      ariaLabel="Toggle UI theme"
                     />
                   </div>
 
                   <button
                     type="button"
                     onClick={() => switchSection("terms")}
-                    className={`relative flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-xs font-medium ${
+                    className={`flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-xs font-medium ${
                       nav === "terms"
                         ? "bg-[var(--t-active-pill)] text-[var(--t-text)]"
                         : "text-[var(--t-text-secondary)] hover:bg-[var(--t-hover)]"
@@ -873,7 +900,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => switchSection("settings")}
-                    className={`relative flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-xs font-medium ${
+                    className={`flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-xs font-medium ${
                       nav === "settings"
                         ? "bg-[var(--t-active-pill)] text-[var(--t-text)]"
                         : "text-[var(--t-text-secondary)] hover:bg-[var(--t-hover)]"
@@ -888,9 +915,8 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        {/* Main View Area */}
+        {/* Main Content */}
         <main className="relative min-w-0 flex-1 overflow-hidden">
-          {/* Keep PTY terminals alive across tab switches */}
           {tabs.map((tab) => {
             const isActive = activeTabId === tab.id;
             return (
@@ -902,39 +928,26 @@ export default function App() {
                   <TerminalView
                     shellCommand={tab.shellCommand}
                     active={isActive}
-                    theme={theme}
+                    terminalThemeId={terminalThemeId}
                   />
                 ) : (
                   <div className="flex h-full items-center justify-center bg-[var(--t-canvas)] p-8">
                     <div className="max-w-md rounded-2xl border border-[var(--t-border)] bg-[var(--t-surface)] p-7 text-center shadow-sm">
-                      <span
-                        className={`inline-block rounded-md px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase ${
-                          PROTO_BADGE[tab.protocol]
-                        }`}
-                      >
-                        {tab.protocol}
-                      </span>
+                      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-[var(--t-border)] bg-[var(--t-surface-elevated)]">
+                        <ProtocolIcon protocol={tab.protocol} className="h-6 w-6" />
+                      </div>
                       <h3 className="mt-3 text-base font-semibold text-[var(--t-text)]">
                         {tab.title}
                       </h3>
-                      <p className="mt-1 font-mono text-xs text-[var(--t-text-muted)]">
+                      <p className="mt-1 font-mono text-xs text-[var(--t-text-secondary)]">
                         {tab.subtitle}
                       </p>
-                      <p className="mt-4 text-xs leading-relaxed text-[var(--t-text-secondary)]">
-                        {tab.kind === "sftp"
-                          ? "Dual-pane SFTP / FTP / FTPS browser (russh-sftp + suppaftp) is scheduled for Phase 4."
-                          : `Native Rust driver for ${tab.protocol.toUpperCase()} (${
-                              tab.protocol === "rdp"
-                                ? "IronRDP"
-                                : tab.protocol === "ssh" || tab.protocol === "sftp"
-                                  ? "russh / russh-sftp"
-                                  : tab.protocol === "ftp"
-                                    ? "suppaftp"
-                                    : tab.protocol === "browser"
-                                      ? "WebView2 child tab"
-                                      : "pure Rust client"
-                            }) wires in next!`}
-                      </p>
+                      {tab.routedEndpoint && (
+                        <div className="mt-3 inline-flex items-center gap-2 rounded-lg border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-3 py-1.5 font-mono text-[11px] text-[var(--t-text)]">
+                          {tab.tunnelSessionKey && <CloudflareIcon className="h-3.5 w-3.5" />}
+                          <span>Routed &rarr; {tab.routedEndpoint}</span>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -946,8 +959,8 @@ export default function App() {
             <div className="h-full overflow-hidden">
               {nav === "hosts" && (
                 <div className="flex h-full flex-col">
-                  {/* Termius Quick Connect + Sub-toolbar */}
-                  <div className="border-b border-[var(--t-border)] bg-[var(--t-toolbar)] px-5 pt-3 pb-2.5">
+                  {/* Lighter Toolbar with Crisp Bottom Border */}
+                  <div className="border-b border-[var(--t-border)] bg-[var(--t-toolbar)] px-5 pt-3 pb-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
                     <form
                       onSubmit={handleQuickConnect}
                       className="flex h-[38px] items-center gap-2 rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] pr-1.5 pl-3.5 transition-colors focus-within:border-[var(--t-accent)]"
@@ -955,7 +968,7 @@ export default function App() {
                       <input
                         value={quickConnect}
                         onChange={(e) => setQuickConnect(e.target.value)}
-                        placeholder='Type "ssh user@hostname -p port" to connect...'
+                        placeholder='Type "ssh user@hostname -p port" or "cf ssh.domain.com"...'
                         className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--t-text)] outline-none placeholder:text-[var(--t-text-muted)]"
                       />
                       <MagneticButton
@@ -972,11 +985,9 @@ export default function App() {
                       </MagneticButton>
                     </form>
 
-                    {/* Sub-toolbar matching real Termius */}
                     <div className="mt-2.5 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
-                        {/* Split + New host button */}
-                        <div className="relative flex h-8 items-center rounded-lg bg-[var(--t-active-pill)]">
+                        <div className="relative flex h-8 items-center rounded-lg border border-[var(--t-border)] bg-[var(--t-active-pill)]">
                           <MagneticButton
                             strength={0.18}
                             onClick={() => {
@@ -1006,7 +1017,8 @@ export default function App() {
                               (proto) => (
                                 <MenuItem
                                   key={proto}
-                                  label={`New ${proto.toUpperCase()} host`}
+                                  icon={<ProtocolIcon protocol={proto} className="h-3.5 w-3.5" />}
+                                  label={proto.toUpperCase()}
                                   onClick={() => {
                                     setEditingHost(null);
                                     setPrefillAddress("");
@@ -1025,7 +1037,7 @@ export default function App() {
                             onClick={() => openLocalShell(defaultShell.label, defaultShell.command)}
                             className="flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-[var(--t-text)] hover:bg-[var(--t-hover)]"
                           >
-                            <TerminalIcon className="h-3.5 w-3.5" />
+                            <ShellIcon id={defaultShell.id} className="h-4 w-4" />
                             <span>Terminal</span>
                           </button>
                         )}
@@ -1044,7 +1056,6 @@ export default function App() {
                         </button>
                       </div>
 
-                      {/* Right toolbar controls */}
                       <div className="flex items-center gap-1">
                         <SearchExpand
                           value={search}
@@ -1052,8 +1063,7 @@ export default function App() {
                           placeholder="Filter hosts..."
                         />
 
-                        {/* Grid / List View Switcher with Tap Pill Glide */}
-                        <div className="flex h-8 items-center rounded-lg bg-[var(--t-input-bg)] p-0.5">
+                        <div className="flex h-8 items-center rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] p-0.5">
                           <button
                             type="button"
                             title="Grid view"
@@ -1084,7 +1094,6 @@ export default function App() {
                           </button>
                         </div>
 
-                        {/* Tags Origin Menu */}
                         <div className="relative">
                           <button
                             type="button"
@@ -1111,26 +1120,19 @@ export default function App() {
                                 setTagMenuOpen(false);
                               }}
                             />
-                            {allTags.length === 0 ? (
-                              <div className="px-2.5 py-2 text-[11px] text-[var(--t-text-muted)]">
-                                No tags yet
-                              </div>
-                            ) : (
-                              allTags.map((tag) => (
-                                <MenuItem
-                                  key={tag}
-                                  label={`#${tag}`}
-                                  onClick={() => {
-                                    setSelectedTag(tag);
-                                    setTagMenuOpen(false);
-                                  }}
-                                />
-                              ))
-                            )}
+                            {allTags.map((tag) => (
+                              <MenuItem
+                                key={tag}
+                                label={`#${tag}`}
+                                onClick={() => {
+                                  setSelectedTag(tag);
+                                  setTagMenuOpen(false);
+                                }}
+                              />
+                            ))}
                           </OriginMenu>
                         </div>
 
-                        {/* Groups Quick Add Origin Menu */}
                         <div className="relative">
                           <button
                             type="button"
@@ -1185,7 +1187,7 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Hosts Body */}
+                  {/* Hosts Body (Deeper background contrasting crisp #fff cards) */}
                   <div className="flex-1 overflow-y-auto p-5">
                     <SkeletonHandoff
                       loading={sectionLoading}
@@ -1193,29 +1195,23 @@ export default function App() {
                       className="h-full"
                     >
                       {filteredHosts.length === 0 ? (
-                        /* Exact Termius Centered Empty State */
                         <div className="flex h-full min-h-[380px] flex-col items-center justify-center px-4 text-center">
-                          <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--t-border)] bg-[var(--t-surface)] text-[var(--t-text)] shadow-xs">
-                            <Server className="h-6 w-6" />
+                          <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--t-border)] bg-[var(--t-surface)] shadow-xs">
+                            <ProtocolIcon protocol="ssh" className="h-7 w-7" />
                           </div>
-                          <h2 className="mt-5 text-[18px] font-semibold text-[var(--t-text)]">
+                          <h2 className="mt-4 text-[18px] font-semibold text-[var(--t-text)]">
                             {hosts.length === 0 ? "Create host" : "No matching hosts"}
                           </h2>
-                          <p className="mt-1.5 text-[13px] text-[var(--t-text-secondary)]">
-                            {hosts.length === 0
-                              ? "Save your connection details as hosts to connect in one click."
-                              : "Try clearing your search or tag filter."}
-                          </p>
                           {hosts.length === 0 && (
                             <form
                               onSubmit={startEmptyContinue}
-                              className="mt-6 w-full max-w-[360px] space-y-3"
+                              className="mt-5 w-full max-w-[360px] space-y-3"
                             >
                               <input
                                 value={emptyAddress}
                                 onChange={(e) => setEmptyAddress(e.target.value)}
                                 placeholder="Type IP or Hostname"
-                                className="h-10 w-full rounded-lg border border-[var(--t-border-strong)] bg-[var(--t-surface)] px-3.5 text-[13px] text-[var(--t-text)] outline-none placeholder:text-[var(--t-text-muted)] focus:border-[var(--t-accent)]"
+                                className="h-10 w-full rounded-lg border border-[var(--t-border-strong)] bg-[var(--t-surface)] px-3.5 text-[13px] text-[var(--t-text)] shadow-xs outline-none placeholder:text-[var(--t-text-muted)] focus:border-[var(--t-accent)]"
                               />
                               <ProgressButton
                                 type="submit"
@@ -1223,7 +1219,7 @@ export default function App() {
                                 idleLabel="Continue"
                                 loadingLabel="Opening..."
                                 doneLabel="Ready"
-                                className="h-10 w-full rounded-lg bg-[var(--t-accent)] text-[13px] font-semibold text-white hover:bg-[var(--t-accent-hover)]"
+                                className="h-10 w-full rounded-lg bg-[var(--t-accent)] text-[13px] font-semibold text-white shadow-xs hover:bg-[var(--t-accent-hover)]"
                               />
                             </form>
                           )}
@@ -1233,17 +1229,25 @@ export default function App() {
                           {filteredHosts.map((host) => (
                             <VelocityTiltCard
                               key={host.id}
-                              onDoubleClick={() => openHostTab(host)}
-                              className="group cursor-pointer rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-colors hover:border-[var(--t-border-strong)]"
+                              onDoubleClick={() => void openHostTab(host)}
+                              className="group cursor-pointer rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-4 shadow-xs transition-colors hover:border-[var(--t-border-strong)]"
                             >
                               <div className="flex items-center justify-between gap-2">
-                                <span
-                                  className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
-                                    PROTO_BADGE[host.protocol]
-                                  }`}
-                                >
-                                  {host.protocol}
-                                </span>
+                                <div className="flex items-center gap-2">
+                                  <ProtocolIcon protocol={host.protocol} className="h-5 w-5" />
+                                  <span className="rounded border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-[var(--t-text)]">
+                                    {host.protocol}
+                                  </span>
+                                  {host.useCloudflared && (
+                                    <span
+                                      title="Cloudflared Tunnel"
+                                      className="inline-flex items-center gap-1 rounded border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--t-text-secondary)]"
+                                    >
+                                      <CloudflareIcon className="h-3 w-3" />
+                                      CF
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="flex items-center gap-0.5">
                                   <LiquidHeart
                                     active={host.favorite}
@@ -1275,14 +1279,16 @@ export default function App() {
                               <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--t-text-muted)]">
                                 {host.username ? `${host.username}@` : ""}
                                 {host.hostname}
-                                {host.port ? `:${host.port}` : ""}
+                                {(!host.useCloudflared || !host.preroutedPort) && host.port
+                                  ? `:${host.port}`
+                                  : ""}
                               </p>
                               {host.tags.length > 0 && (
                                 <div className="mt-2.5 flex flex-wrap gap-1">
                                   {host.tags.map((tag) => (
                                     <span
                                       key={tag}
-                                      className="rounded bg-[var(--t-input-bg)] px-1.5 py-0.5 text-[10px] text-[var(--t-text-secondary)]"
+                                      className="rounded border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--t-text-secondary)]"
                                     >
                                       #{tag}
                                     </span>
@@ -1291,8 +1297,8 @@ export default function App() {
                               )}
                               <MagneticButton
                                 strength={0.18}
-                                onClick={() => openHostTab(host)}
-                                className="mt-3.5 w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-surface-elevated)] py-1.5 text-xs font-medium text-[var(--t-text)] hover:border-[var(--t-accent)] hover:bg-[var(--t-accent-soft)] hover:text-[var(--t-accent)]"
+                                onClick={() => void openHostTab(host)}
+                                className="mt-3.5 w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-surface-elevated)] py-1.5 text-xs font-semibold text-[var(--t-text)] hover:border-[var(--t-accent)] hover:bg-[var(--t-accent-soft)] hover:text-[var(--t-accent)]"
                               >
                                 Connect
                               </MagneticButton>
@@ -1300,29 +1306,27 @@ export default function App() {
                           ))}
                         </div>
                       ) : (
-                        <div className="overflow-hidden rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)]">
+                        <div className="overflow-hidden rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] shadow-xs">
                           {filteredHosts.map((host, idx) => (
                             <div
                               key={host.id}
-                              onDoubleClick={() => openHostTab(host)}
-                              className={`flex items-center justify-between gap-3 px-4 py-2.5 text-xs hover:bg-[var(--t-hover)]/60 ${
+                              onDoubleClick={() => void openHostTab(host)}
+                              className={`flex items-center justify-between gap-3 px-4 py-2.5 text-xs hover:bg-[var(--t-hover)]/70 ${
                                 idx > 0 ? "border-t border-[var(--t-border)]" : ""
                               }`}
                             >
                               <div className="flex min-w-0 items-center gap-3">
-                                <span
-                                  className={`rounded px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
-                                    PROTO_BADGE[host.protocol]
-                                  }`}
-                                >
+                                <ProtocolIcon protocol={host.protocol} className="h-4 w-4 shrink-0" />
+                                <span className="rounded border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-[var(--t-text)]">
                                   {host.protocol}
                                 </span>
+                                {host.useCloudflared && <CloudflareIcon className="h-3.5 w-3.5 shrink-0" />}
                                 <span className="truncate font-semibold text-[var(--t-text)]">
                                   {host.name}
                                 </span>
                                 <span className="truncate font-mono text-[11px] text-[var(--t-text-muted)]">
                                   {host.username ? `${host.username}@` : ""}
-                                  {host.hostname}:{host.port}
+                                  {host.hostname}
                                 </span>
                               </div>
                               <div className="flex items-center gap-1">
@@ -1332,8 +1336,8 @@ export default function App() {
                                 />
                                 <button
                                   type="button"
-                                  onClick={() => openHostTab(host)}
-                                  className="rounded-md bg-[var(--t-accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--t-accent)]"
+                                  onClick={() => void openHostTab(host)}
+                                  className="rounded-md bg-[var(--t-accent)] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[var(--t-accent-hover)]"
                                 >
                                   Connect
                                 </button>
@@ -1436,213 +1440,19 @@ export default function App() {
                 </div>
               )}
 
-              {nav === "cloudflare" && (
-                <div className="h-full overflow-y-auto p-6">
-                  <div className="mx-auto max-w-4xl space-y-5">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <h1 className="text-lg font-semibold text-[var(--t-text)]">
-                          Cloudflare Tunnels &amp; WARP
-                        </h1>
-                        <p className="text-xs text-[var(--t-text-secondary)]">
-                          Toggle Cloudflare WARP and configure `cloudflared access tcp/udp/http`
-                          profiles.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void refreshCloudflare()}
-                        className="flex items-center gap-1.5 rounded-lg border border-[var(--t-border)] bg-[var(--t-surface)] px-3 py-1.5 text-xs font-medium text-[var(--t-text-secondary)] hover:bg-[var(--t-hover)]"
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                        Refresh
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                      <div className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-5">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-3">
-                            <div
-                              className={`flex h-9 w-9 items-center justify-center rounded-xl ${
-                                cfStatus?.warpConnected
-                                  ? "bg-[#22c55e]/15 text-[#16a34a]"
-                                  : "bg-[var(--t-input-bg)] text-[var(--t-text-secondary)]"
-                              }`}
-                            >
-                              {cfStatus?.warpConnected ? (
-                                <ShieldCheck className="h-5 w-5" />
-                              ) : (
-                                <Shield className="h-5 w-5" />
-                              )}
-                            </div>
-                            <div>
-                              <h2 className="text-sm font-semibold text-[var(--t-text)]">
-                                Cloudflare WARP
-                              </h2>
-                              <p className="text-[11px] text-[var(--t-text-muted)]">
-                                {cfStatus?.warpStatusText ?? "Checking..."}
-                              </p>
-                            </div>
-                          </div>
-                          <SquashToggle
-                            checked={Boolean(cfStatus?.warpConnected)}
-                            disabled={!cfStatus?.warpFound || warpBusy}
-                            onChange={(next) => void handleToggleWarp(next)}
-                            ariaLabel="Toggle Cloudflare WARP"
-                          />
-                        </div>
-                        {warpError && (
-                          <p className="mt-3 rounded-lg bg-[var(--t-danger)]/10 px-3 py-2 text-[11px] text-[var(--t-danger)]">
-                            {warpError}
-                          </p>
-                        )}
-                        <p className="mt-3 font-mono text-[10px] text-[var(--t-text-muted)]">
-                          {cfStatus?.warpPath ?? "warp-cli not detected"}
-                        </p>
-                      </div>
-
-                      <div className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-5">
-                        <div className="flex items-center gap-3">
-                          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--t-accent-soft)] text-[var(--t-accent)]">
-                            <Cloud className="h-5 w-5" />
-                          </div>
-                          <div>
-                            <h2 className="text-sm font-semibold text-[var(--t-text)]">
-                              cloudflared Engine
-                            </h2>
-                            <p className="text-[11px] text-[var(--t-text-muted)]">
-                              {cfStatus?.cloudflaredFound
-                                ? cfStatus.cloudflaredVersion ?? "Detected"
-                                : "Not found"}
-                            </p>
-                          </div>
-                        </div>
-                        <p className="mt-3 font-mono text-[10px] text-[var(--t-text-muted)]">
-                          {cfStatus?.cloudflaredPath ?? "Place cloudflared.exe in binaries/"}
-                        </p>
-                      </div>
-                    </div>
-
-                    <form
-                      onSubmit={handleCreateTunnel}
-                      className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-4"
-                    >
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-5">
-                        <input
-                          value={tunnelForm.name}
-                          onChange={(e) =>
-                            setTunnelForm((f) => ({ ...f, name: e.target.value }))
-                          }
-                          placeholder="Profile name"
-                          className="rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 text-xs text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
-                        />
-                        <select
-                          value={tunnelForm.mode}
-                          onChange={(e) =>
-                            setTunnelForm((f) => ({
-                              ...f,
-                              mode: e.target.value as TunnelProfile["mode"],
-                            }))
-                          }
-                          className="rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-2.5 py-2 text-xs text-[var(--t-text)] outline-none"
-                        >
-                          <option value="tcp">TCP</option>
-                          <option value="udp">UDP</option>
-                          <option value="http">HTTP</option>
-                          <option value="ssh">SSH</option>
-                          <option value="rdp">RDP</option>
-                        </select>
-                        <input
-                          value={tunnelForm.hostname}
-                          onChange={(e) =>
-                            setTunnelForm((f) => ({ ...f, hostname: e.target.value }))
-                          }
-                          placeholder="ssh.example.com"
-                          className="sm:col-span-2 rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 font-mono text-xs text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
-                        />
-                        <input
-                          type="number"
-                          value={tunnelForm.localPort}
-                          onChange={(e) =>
-                            setTunnelForm((f) => ({
-                              ...f,
-                              localPort: Number(e.target.value),
-                            }))
-                          }
-                          className="rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-2.5 py-2 font-mono text-xs text-[var(--t-text)] outline-none"
-                        />
-                      </div>
-                      <div className="mt-3 flex items-center justify-between">
-                        <div className="flex items-center gap-2 text-xs text-[var(--t-text-secondary)]">
-                          <SquashToggle
-                            checked={tunnelForm.autoStart}
-                            onChange={(v) => setTunnelForm((f) => ({ ...f, autoStart: v }))}
-                            size="sm"
-                            ariaLabel="Auto-start tunnel"
-                          />
-                          <span>Auto-start with linked host</span>
-                        </div>
-                        <ProgressButton
-                          type="submit"
-                          status={tunnelSaveState}
-                          idleLabel="Save tunnel"
-                          loadingLabel="Saving..."
-                          doneLabel="Saved"
-                          className="rounded-lg bg-[var(--t-accent)] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[var(--t-accent-hover)]"
-                        />
-                      </div>
-                    </form>
-
-                    <div className="space-y-2">
-                      {tunnels.map((t) => (
-                        <div
-                          key={t.id}
-                          className="flex items-center justify-between rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] px-4 py-3 text-xs"
-                        >
-                          <div className="flex items-center gap-3">
-                            <span className="rounded bg-[var(--t-accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-[var(--t-accent)]">
-                              {t.mode}
-                            </span>
-                            <div>
-                              <div className="font-semibold text-[var(--t-text)]">
-                                {t.name}
-                              </div>
-                              <div className="font-mono text-[11px] text-[var(--t-text-muted)]">
-                                {t.hostname} &rarr; 127.0.0.1:{t.localPort}
-                              </div>
-                            </div>
-                          </div>
-                          <HoldToConfirmButton
-                            onConfirm={async () => {
-                              await api.deleteTunnel(t.id);
-                              setTunnels((prev) => prev.filter((x) => x.id !== t.id));
-                            }}
-                            className="rounded-lg border border-[var(--t-border)] px-2.5 py-1 text-[11px] text-[var(--t-text-muted)] hover:border-[var(--t-danger)]/50 hover:text-[var(--t-danger)]"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            <span>Hold</span>
-                          </HoldToConfirmButton>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
-
               {(nav === "browser" || nav === "x11") && (
                 <div className="flex h-full items-center justify-center p-8">
-                  <div className="max-w-md rounded-2xl border border-[var(--t-border)] bg-[var(--t-surface)] p-7 text-center shadow-xs">
-                    <h2 className="text-base font-semibold text-[var(--t-text)]">
-                      {nav === "browser"
-                        ? "Integrated WebView2 Browser"
-                        : "X11 Server & Forwarding"}
+                  <div className="rounded-2xl border border-[var(--t-border)] bg-[var(--t-surface)] px-10 py-8 text-center shadow-xs">
+                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-[var(--t-border)] bg-[var(--t-surface-elevated)]">
+                      {nav === "browser" ? (
+                        <ProtocolIcon protocol="browser" className="h-6 w-6" />
+                      ) : (
+                        <Monitor className="h-6 w-6 text-[var(--t-text)]" />
+                      )}
+                    </div>
+                    <h2 className="mt-3 text-base font-semibold text-[var(--t-text)]">
+                      {nav === "browser" ? "Integrated Browser" : "X11 Server"}
                     </h2>
-                    <p className="mt-2 text-xs leading-relaxed text-[var(--t-text-secondary)]">
-                      {nav === "browser"
-                        ? "Native child WebView2 tabs wired inside the workspace in Phase 5 (no iframe X-Frame-Options/CSP limits)."
-                        : "SSH X11 forwarding integration scheduled for Phase 5."}
-                    </p>
                   </div>
                 </div>
               )}
@@ -1656,31 +1466,89 @@ export default function App() {
 
               {nav === "settings" && (
                 <div className="h-full overflow-y-auto p-6">
-                  <div className="mx-auto max-w-2xl space-y-4">
+                  <div className="mx-auto max-w-3xl space-y-5">
                     <h1 className="text-lg font-semibold text-[var(--t-text)]">
                       Settings
                     </h1>
 
-                    <div className="flex items-center justify-between rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] px-5 py-4 text-xs">
-                      <div>
-                        <div className="font-semibold text-[var(--t-text)]">Appearance</div>
-                        <div className="text-[var(--t-text-muted)]">
-                          Signature Termius dark titlebar with Light or Dark workspace
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
+                    {/* App UI Theme */}
+                    <div className="flex items-center justify-between rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] px-5 py-4 text-xs shadow-xs">
+                      <span className="font-semibold text-[var(--t-text)]">
+                        Workspace Theme
+                      </span>
+                      <div className="flex items-center gap-2.5">
                         <span className="text-[var(--t-text-secondary)]">
                           {theme === "dark" ? "Dark" : "Light"}
                         </span>
                         <SquashToggle
                           checked={theme === "dark"}
                           onChange={() => void toggleTheme()}
-                          ariaLabel="Toggle dark theme"
+                          ariaLabel="Toggle UI theme"
                         />
                       </div>
                     </div>
 
-                    <div className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-5 text-xs">
+                    {/* Always-Dark Terminal Theme Picker */}
+                    <div className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-5 shadow-xs">
+                      <div className="mb-3 flex items-center justify-between">
+                        <h2 className="text-xs font-semibold text-[var(--t-text)]">
+                          Terminal Color Theme (Always Dark)
+                        </h2>
+                        <span className="font-mono text-[11px] text-[var(--t-text-muted)]">
+                          {getTerminalTheme(terminalThemeId).name}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                        {TERMINAL_THEMES.map((preset) => {
+                          const selected = preset.id === terminalThemeId;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => void selectTerminalTheme(preset.id)}
+                              className={`flex flex-col rounded-xl border p-2.5 text-left transition ${
+                                selected
+                                  ? "border-[var(--t-accent)] ring-2 ring-[var(--t-accent)]/25"
+                                  : "border-[var(--t-border)] hover:border-[var(--t-border-strong)]"
+                              }`}
+                            >
+                              <div
+                                className="flex h-11 w-full items-center justify-between rounded-lg px-2.5 font-mono text-[11px]"
+                                style={{
+                                  backgroundColor: preset.palette.background,
+                                  color: preset.palette.foreground,
+                                }}
+                              >
+                                <span>~/knitbox &gt;_</span>
+                                <div className="flex gap-1">
+                                  <span
+                                    className="h-2.5 w-2.5 rounded-full"
+                                    style={{ backgroundColor: preset.palette.red }}
+                                  />
+                                  <span
+                                    className="h-2.5 w-2.5 rounded-full"
+                                    style={{ backgroundColor: preset.palette.green }}
+                                  />
+                                  <span
+                                    className="h-2.5 w-2.5 rounded-full"
+                                    style={{ backgroundColor: preset.palette.blue }}
+                                  />
+                                </div>
+                              </div>
+                              <div className="mt-2 text-xs font-semibold text-[var(--t-text)]">
+                                {preset.name}
+                              </div>
+                              <div className="text-[10px] text-[var(--t-text-muted)]">
+                                {preset.source}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* System & Persistence Info */}
+                    <div className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-5 text-xs shadow-xs">
                       <dl className="space-y-3">
                         <div className="flex justify-between gap-4">
                           <dt className="text-[var(--t-text-muted)]">Version</dt>
@@ -1689,26 +1557,30 @@ export default function App() {
                           </dd>
                         </div>
                         <div className="flex justify-between gap-4">
-                          <dt className="text-[var(--t-text-muted)]">Platform</dt>
-                          <dd className="font-mono text-[var(--t-text)]">
-                            {appInfo ? `${appInfo.os} / ${appInfo.arch}` : "..."}
+                          <dt className="text-[var(--t-text-muted)]">cloudflared</dt>
+                          <dd className="truncate font-mono text-[var(--t-text)]">
+                            {cfStatus?.cloudflaredFound
+                              ? cfStatus.cloudflaredVersion ?? cfStatus.cloudflaredPath
+                              : "Not detected"}
                           </dd>
                         </div>
                         <div className="flex justify-between gap-4">
-                          <dt className="text-[var(--t-text-muted)]">Persistent Data Dir</dt>
+                          <dt className="text-[var(--t-text-muted)]">WARP CLI</dt>
+                          <dd className="truncate font-mono text-[var(--t-text)]">
+                            {cfStatus?.warpFound ? cfStatus.warpStatusText : "Not installed"}
+                          </dd>
+                        </div>
+                        <div className="flex justify-between gap-4">
+                          <dt className="text-[var(--t-text-muted)]">Data Directory</dt>
                           <dd className="truncate font-mono text-[var(--t-accent)]">
                             {appInfo?.dataDir ?? "..."}
                           </dd>
                         </div>
                         <div className="flex justify-between gap-4">
-                          <dt className="text-[var(--t-text-muted)]">Vault Database</dt>
+                          <dt className="text-[var(--t-text-muted)]">Database</dt>
                           <dd className="truncate font-mono text-[var(--t-text-secondary)]">
-                            {appInfo?.dbPath ?? "..."}
+                            {appInfo?.dbPath ?? "..."} (Schema v3)
                           </dd>
-                        </div>
-                        <div className="flex justify-between gap-4">
-                          <dt className="text-[var(--t-text-muted)]">Schema Version</dt>
-                          <dd className="font-mono text-[var(--t-text)]">v2 (auto-backed up)</dd>
                         </div>
                         <div className="flex justify-between gap-4">
                           <dt className="text-[var(--t-text-muted)]">License</dt>
@@ -1724,13 +1596,11 @@ export default function App() {
         </main>
       </div>
 
-      {/* Termius-style Right Drawer Host Editor */}
       <HostDrawer
         open={drawerOpen}
         initial={editingHost}
         prefillAddress={prefillAddress}
         groups={groups}
-        tunnels={tunnels}
         onClose={() => {
           setDrawerOpen(false);
           setEditingHost(null);

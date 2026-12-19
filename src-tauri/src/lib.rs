@@ -6,17 +6,19 @@ mod pty;
 use std::collections::HashMap;
 use tauri::{AppHandle, Manager, State};
 
+use cloudflare::TunnelManager;
 use db::Database;
 use models::{
     AppInfo, CloudflareStatus, ConnectionLog, CreateHostInput, CreateKeychainInput,
-    CreatePortForwardInput, CreateSnippetInput, CreateTunnelInput, HostEntry, HostGroup,
-    KeychainItem, KnownHost, PortForward, Snippet, TunnelProfile,
+    CreatePortForwardInput, CreateSnippetInput, HostEntry, HostGroup, KeychainItem, KnownHost,
+    PortForward, Snippet, TunnelSessionInfo,
 };
 use pty::PtyManager;
 
 struct AppState {
     db: Database,
     pty: PtyManager,
+    tunnels: TunnelManager,
 }
 
 #[tauri::command]
@@ -66,21 +68,21 @@ fn delete_host(state: State<AppState>, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn list_tunnels(state: State<AppState>) -> Result<Vec<TunnelProfile>, String> {
-    state.db.list_tunnels()
-}
-
-#[tauri::command]
-fn create_tunnel(
+fn start_cloudflared_tunnel(
     state: State<AppState>,
-    input: CreateTunnelInput,
-) -> Result<TunnelProfile, String> {
-    state.db.create_tunnel(input)
+    session_key: String,
+    hostname: String,
+    protocol: String,
+    custom_port: Option<u16>,
+) -> Result<TunnelSessionInfo, String> {
+    state
+        .tunnels
+        .start(session_key, hostname, protocol, custom_port)
 }
 
 #[tauri::command]
-fn delete_tunnel(state: State<AppState>, id: String) -> Result<(), String> {
-    state.db.delete_tunnel(id)
+fn stop_cloudflared_tunnel(state: State<AppState>, session_key: String) {
+    state.tunnels.stop(&session_key);
 }
 
 #[tauri::command]
@@ -225,6 +227,7 @@ pub fn run() {
             app.manage(AppState {
                 db,
                 pty: PtyManager::default(),
+                tunnels: TunnelManager::default(),
             });
             Ok(())
         })
@@ -236,9 +239,8 @@ pub fn run() {
             create_host,
             update_host,
             delete_host,
-            list_tunnels,
-            create_tunnel,
-            delete_tunnel,
+            start_cloudflared_tunnel,
+            stop_cloudflared_tunnel,
             list_keychain,
             create_keychain_item,
             delete_keychain_item,

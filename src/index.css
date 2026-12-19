@@ -1,84 +1,84 @@
 @import "tailwindcss";
 
 /*
- * Authentic Termius-inspired theme tokens
- * Signature look: dark charcoal-navy top titlebar ALWAYS,
- * crisp white sidebar + cool light canvas in Light mode,
- * deep layered slate in Dark mode, Termius blue (#1085ee) primary CTA.
+ * Titlebar sampled directly from user's swatch: #282b3d
+ * Light mode: lighter pure-white sidebar & toolbar (#ffffff) contrasting cleanly
+ * against a slightly darker stone-gray main body (#e6eaf0) with crisp borders (#cfd6e3).
+ * Dark mode: layered slate (#1c202e sidebar/toolbar vs #11141d main body).
  */
 :root,
 [data-theme="light"] {
-  --t-titlebar: #1d202e;
-  --t-titlebar-tab: #313548;
-  --t-titlebar-hover: #292d3e;
-  --t-titlebar-text: #f1f4f9;
-  --t-titlebar-muted: #98a0b5;
-  --t-titlebar-border: #2a2e40;
+  --t-titlebar: #282b3d;
+  --t-titlebar-tab: #373b54;
+  --t-titlebar-hover: #32364d;
+  --t-titlebar-text: #f3f5fa;
+  --t-titlebar-muted: #a6aec5;
+  --t-titlebar-border: #1e2130;
 
   --t-sidebar: #ffffff;
   --t-toolbar: #ffffff;
-  --t-canvas: #f2f4f7;
+  --t-canvas: #e6eaf0;
   --t-surface: #ffffff;
-  --t-surface-elevated: #f8f9fb;
-  --t-input-bg: #eef1f5;
-  --t-control-bg: #dfe4ec;
-  --t-hover: #ebeef3;
-  --t-active-pill: #e8edf3;
+  --t-surface-elevated: #f5f7fa;
+  --t-input-bg: #eef1f6;
+  --t-control-bg: #cbd3e0;
+  --t-hover: #edf1f7;
+  --t-active-pill: #e4eaf3;
 
-  --t-border: #e2e6ee;
-  --t-border-strong: #cdd3df;
+  --t-border: #cfd6e3;
+  --t-border-strong: #b7c1d3;
 
-  --t-text: #161923;
-  --t-text-secondary: #4e566a;
-  --t-text-muted: #7f889c;
+  --t-text: #12151f;
+  --t-text-secondary: #434c61;
+  --t-text-muted: #68738b;
 
   --t-accent: #1085ee;
   --t-accent-hover: #0a74d4;
-  --t-accent-soft: rgba(16, 133, 238, 0.12);
+  --t-accent-soft: rgba(16, 133, 238, 0.13);
 
-  --t-success: #16a34a;
-  --t-danger: #e5484d;
-  --t-warning: #d97706;
+  --t-success: #15803d;
+  --t-danger: #dc2626;
+  --t-warning: #b45309;
 
-  --t-shimmer-a: #e9edf3;
-  --t-shimmer-b: #f4f6f9;
+  --t-shimmer-a: #dce2ec;
+  --t-shimmer-b: #edf1f6;
 }
 
 [data-theme="dark"] {
-  --t-titlebar: #151822;
-  --t-titlebar-tab: #272b3b;
-  --t-titlebar-hover: #1f2331;
-  --t-titlebar-text: #f0f3f9;
-  --t-titlebar-muted: #8a93ab;
-  --t-titlebar-border: #232737;
+  --t-titlebar: #282b3d;
+  --t-titlebar-tab: #373b54;
+  --t-titlebar-hover: #32364d;
+  --t-titlebar-text: #f3f5fa;
+  --t-titlebar-muted: #a6aec5;
+  --t-titlebar-border: #1e2130;
 
-  --t-sidebar: #1a1e29;
-  --t-toolbar: #1d212e;
-  --t-canvas: #12151e;
-  --t-surface: #1b1f2c;
-  --t-surface-elevated: #232838;
-  --t-input-bg: #252a3a;
-  --t-control-bg: #31374c;
-  --t-hover: #262c3e;
-  --t-active-pill: #2a3044;
+  --t-sidebar: #1b1f2d;
+  --t-toolbar: #1e2332;
+  --t-canvas: #11141d;
+  --t-surface: #1b1f2d;
+  --t-surface-elevated: #23283a;
+  --t-input-bg: #252b3e;
+  --t-control-bg: #353d56;
+  --t-hover: #282f44;
+  --t-active-pill: #2b3248;
 
-  --t-border: #292f42;
-  --t-border-strong: #394159;
+  --t-border: #2e364c;
+  --t-border-strong: #3f4966;
 
-  --t-text: #eef1f7;
-  --t-text-secondary: #a2abc2;
-  --t-text-muted: #6f7891;
+  --t-text: #f0f3fa;
+  --t-text-secondary: #b0b9d0;
+  --t-text-muted: #7c87a3;
 
-  --t-accent: #1890ff;
-  --t-accent-hover: #3ca0ff;
-  --t-accent-soft: rgba(24, 144, 255, 0.16);
+  --t-accent: #2693ff;
+  --t-accent-hover: #49a6ff;
+  --t-accent-soft: rgba(38, 147, 255, 0.18);
 
   --t-success: #22c55e;
-  --t-danger: #f05a5b;
-  --t-warning: #f59e0b;
+  --t-danger: #f87171;
+  --t-warning: #fbbf24;
 
-  --t-shimmer-a: #222736;
-  --t-shimmer-b: #2c3346;
+  --t-shimmer-a: #202536;
+  --t-shimmer-b: #2b3248;
 }
 
 html,
