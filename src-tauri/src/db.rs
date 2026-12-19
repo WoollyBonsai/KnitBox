@@ -428,6 +428,42 @@ impl Database {
         Ok(())
     }
 
+    pub fn record_known_host(
+        &self,
+        hostname: String,
+        port: u16,
+        key_type: String,
+        fingerprint: String,
+    ) -> Result<(), String> {
+        if fingerprint.is_empty() {
+            return Ok(());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM known_hosts WHERE hostname = ?1 AND port = ?2 AND fingerprint = ?3",
+                params![hostname, port, fingerprint],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        if exists == 0 {
+            conn.execute(
+                "INSERT INTO known_hosts (id, hostname, port, key_type, fingerprint, added_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    Uuid::new_v4().to_string(),
+                    hostname,
+                    port,
+                    key_type,
+                    fingerprint,
+                    Utc::now().to_rfc3339(),
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     pub fn list_logs(&self) -> Result<Vec<ConnectionLog>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn

@@ -172,13 +172,23 @@ export type NavSection =
   | "terms"
   | "settings";
 
+export interface SshConnectResult {
+  sessionId: string;
+  keyType: string;
+  fingerprint: string;
+}
+
 export interface SessionTab {
   id: string;
   title: string;
-  kind: "local-pty" | "sftp" | "placeholder";
+  kind: "local-pty" | "ssh" | "sftp" | "placeholder";
   shellCommand?: string;
   protocol: Protocol;
   subtitle?: string;
+  targetHost?: string;
+  targetPort?: number;
+  displayHostname?: string;
+  username?: string;
   routedEndpoint?: string;
   tunnelSessionKey?: string;
   host?: HostEntry;
