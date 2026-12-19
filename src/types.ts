@@ -222,6 +222,7 @@ export interface SessionTab {
   targetHost?: string;
   targetPort?: number;
   displayHostname?: string;
+  displayPort?: number;
   username?: string;
   routedEndpoint?: string;
   tunnelSessionKey?: string;

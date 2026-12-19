@@ -52,6 +52,7 @@ export const api = {
     host: string;
     port: number;
     displayHostname: string;
+    displayPort?: number;
     username: string;
     password?: string;
     privateKeyPath?: string;
