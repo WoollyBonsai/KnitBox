@@ -968,6 +968,11 @@ export default function App() {
                     tunneled={Boolean(tab.tunnelSessionKey)}
                     active={isActive}
                     terminalThemeId={terminalThemeId}
+                    snippets={snippets}
+                    onCreateSnippet={async (input) => {
+                      const created = await api.createSnippet(input);
+                      setSnippets((prev) => [created, ...prev]);
+                    }}
                     onAuthenticated={(fp) => {
                       void api.listKnownHosts().then(setKnownHosts).catch(() => {});
                       void logEvent(

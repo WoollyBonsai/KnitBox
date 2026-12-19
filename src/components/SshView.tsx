@@ -1,13 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { listen } from "@tauri-apps/api/event";
-import { KeyRound, Lock, User } from "lucide-react";
+import {
+  Code2,
+  CornerDownLeft,
+  KeyRound,
+  Lock,
+  Play,
+  Plus,
+  Search,
+  User,
+} from "lucide-react";
 import { api } from "../api";
 import { getTerminalTheme } from "../data/terminalThemes";
+import type { CreateSnippetInput, Snippet } from "../types";
 import { CloudflareIcon, ProtocolIcon } from "./icons/BrandIcons";
-import { ProgressButton } from "./motion/primitives";
+import { OriginMenu, ProgressButton } from "./motion/primitives";
 
 interface SshViewProps {
   targetHost: string;
@@ -17,6 +27,8 @@ interface SshViewProps {
   tunneled: boolean;
   active: boolean;
   terminalThemeId: string;
+  snippets: Snippet[];
+  onCreateSnippet: (input: CreateSnippetInput) => Promise<void>;
   onAuthenticated?: (fingerprint: string) => void;
 }
 
@@ -28,6 +40,8 @@ export function SshView({
   tunneled,
   active,
   terminalThemeId,
+  snippets,
+  onCreateSnippet,
   onAuthenticated,
 }: SshViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -47,7 +61,24 @@ export function SshView({
   const [error, setError] = useState<string | null>(null);
   const [btnState, setBtnState] = useState<"idle" | "loading" | "done">("idle");
 
+  // Command snippets popover state
+  const [snippetsOpen, setSnippetsOpen] = useState(false);
+  const [snippetQuery, setSnippetQuery] = useState("");
+  const [creatingSnippet, setCreatingSnippet] = useState(false);
+  const [newSnippetName, setNewSnippetName] = useState("");
+  const [newSnippetCmd, setNewSnippetCmd] = useState("");
+
   const preset = getTerminalTheme(terminalThemeId);
+
+  const filteredSnippets = useMemo(() => {
+    const q = snippetQuery.trim().toLowerCase();
+    if (!q) return snippets;
+    return snippets.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.command.toLowerCase().includes(q),
+    );
+  }, [snippets, snippetQuery]);
 
   useEffect(() => {
     void api.listLocalSshKeys().then(setLocalKeys).catch(() => {});
@@ -77,6 +108,29 @@ export function SshView({
       });
     }
   }, [active, phase]);
+
+  const sendSnippet = async (command: string, execute: boolean) => {
+    if (!sessionRef.current) return;
+    const payload = execute ? `${command}\r` : command;
+    await api.writeSsh(sessionRef.current, payload);
+    setSnippetsOpen(false);
+    setSnippetQuery("");
+    termRef.current?.focus();
+  };
+
+  const handleSaveInlineSnippet = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newSnippetName.trim() || !newSnippetCmd.trim()) return;
+    await onCreateSnippet({
+      name: newSnippetName.trim(),
+      command: newSnippetCmd.trim(),
+      tags: [],
+      notes: "",
+    });
+    setNewSnippetName("");
+    setNewSnippetCmd("");
+    setCreatingSnippet(false);
+  };
 
   const startTerminal = async (
     authUser: string,
@@ -133,7 +187,6 @@ export function SshView({
       setBtnState("idle");
       if (msg.startsWith("AUTH_REQUIRED:")) {
         const clean = msg.replace(/^AUTH_REQUIRED:\s*/, "");
-        // First silent auto-key probe shouldn't display an angry error if user just needs to enter password
         setError(authPassword || authKeyPath ? clean : null);
         setPhase("auth");
       } else {
@@ -241,10 +294,156 @@ export function SshView({
 
   return (
     <div
-      className="relative h-full w-full"
+      className="relative flex h-full w-full flex-col"
       style={{ backgroundColor: preset.palette.background ?? "#141724" }}
     >
-      <div ref={containerRef} className="h-full w-full" />
+      {/* Slim SSH Session Strip with Snippets Trigger */}
+      {phase === "connected" && (
+        <div className="relative z-30 flex h-[34px] shrink-0 items-center justify-between border-b border-white/10 bg-black/20 px-3 text-xs text-[#c7d0e6]">
+          <div className="flex min-w-0 items-center gap-2 font-mono text-[11px]">
+            <span className="inline-block h-2 w-2 rounded-full bg-[#38bdf8]" />
+            <span className="truncate font-semibold text-white">
+              {username}@{displayHostname}
+            </span>
+            {tunneled && (
+              <span className="inline-flex items-center gap-1 rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-[#e2e8f0]">
+                <CloudflareIcon className="h-3 w-3" />
+                {targetHost}:{targetPort}
+              </span>
+            )}
+          </div>
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setSnippetsOpen((v) => !v)}
+              className="flex h-6 items-center gap-1.5 rounded-md border border-white/15 bg-white/8 px-2.5 text-[11px] font-medium text-white transition hover:bg-white/15"
+            >
+              <Code2 className="h-3.5 w-3.5 text-[#60a5fa]" />
+              <span>Snippets</span>
+              <span className="rounded bg-white/15 px-1 text-[10px]">
+                {snippets.length}
+              </span>
+            </button>
+
+            <OriginMenu
+              open={snippetsOpen}
+              onClose={() => {
+                setSnippetsOpen(false);
+                setCreatingSnippet(false);
+              }}
+              align="right"
+              origin="top right"
+              className="w-[340px] border-white/15 bg-[#1b1f2e] p-2 text-[#f0f3fa]"
+            >
+              <div className="flex items-center gap-1.5 pb-2">
+                <div className="flex flex-1 items-center gap-1.5 rounded-lg border border-white/12 bg-[#121521] px-2.5 py-1.5">
+                  <Search className="h-3.5 w-3.5 text-[#8a93ab]" />
+                  <input
+                    autoFocus
+                    value={snippetQuery}
+                    onChange={(e) => setSnippetQuery(e.target.value)}
+                    placeholder="Filter snippets..."
+                    className="min-w-0 flex-1 bg-transparent text-xs text-white outline-none placeholder:text-[#6f7891]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  title="New snippet"
+                  onClick={() => setCreatingSnippet((v) => !v)}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#1085ee] text-white hover:bg-[#2693ff]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {creatingSnippet && (
+                <form
+                  onSubmit={handleSaveInlineSnippet}
+                  className="mb-2 space-y-1.5 rounded-lg border border-white/12 bg-[#121521] p-2"
+                >
+                  <input
+                    value={newSnippetName}
+                    onChange={(e) => setNewSnippetName(e.target.value)}
+                    placeholder="Title"
+                    className="w-full rounded border border-white/12 bg-[#1b1f2e] px-2 py-1 text-xs text-white outline-none focus:border-[#2693ff]"
+                  />
+                  <textarea
+                    rows={2}
+                    value={newSnippetCmd}
+                    onChange={(e) => setNewSnippetCmd(e.target.value)}
+                    placeholder="Command..."
+                    className="w-full resize-none rounded border border-white/12 bg-[#1b1f2e] px-2 py-1 font-mono text-[11px] text-white outline-none focus:border-[#2693ff]"
+                  />
+                  <div className="flex justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setCreatingSnippet(false)}
+                      className="rounded px-2 py-1 text-[11px] text-[#9aa4bf] hover:bg-white/10"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="rounded bg-[#1085ee] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#2693ff]"
+                    >
+                      Save
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="max-h-64 space-y-1 overflow-y-auto">
+                {filteredSnippets.length === 0 ? (
+                  <div className="py-5 text-center text-[11px] text-[#8a93ab]">
+                    {snippets.length === 0
+                      ? "No snippets yet — click + to add one"
+                      : "No matching snippets"}
+                  </div>
+                ) : (
+                  filteredSnippets.map((sn) => (
+                    <div
+                      key={sn.id}
+                      className="group rounded-lg border border-white/8 bg-[#121521] p-2 hover:border-[#2693ff]/50"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-xs font-semibold text-white">
+                          {sn.name}
+                        </span>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            title="Insert without running"
+                            onClick={() => void sendSnippet(sn.command, false)}
+                            className="inline-flex items-center gap-1 rounded border border-white/12 bg-white/6 px-1.5 py-0.5 text-[10px] font-medium text-[#cbd5e1] hover:bg-white/15"
+                          >
+                            <CornerDownLeft className="h-2.5 w-2.5" />
+                            Insert
+                          </button>
+                          <button
+                            type="button"
+                            title="Run command (Enter)"
+                            onClick={() => void sendSnippet(sn.command, true)}
+                            className="inline-flex items-center gap-1 rounded bg-[#1085ee] px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-[#2693ff]"
+                          >
+                            <Play className="h-2.5 w-2.5" />
+                            Run
+                          </button>
+                        </div>
+                      </div>
+                      <pre className="mt-1 truncate font-mono text-[10px] text-[#9aa4bf]">
+                        {sn.command}
+                      </pre>
+                    </div>
+                  ))
+                )}
+              </div>
+            </OriginMenu>
+          </div>
+        </div>
+      )}
+
+      <div ref={containerRef} className="min-h-0 flex-1 w-full" />
 
       {phase === "connecting" && (
         <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#141724]/92 backdrop-blur-xs">
