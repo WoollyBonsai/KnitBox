@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { check as checkUpdater, type Update } from "@tauri-apps/plugin-updater";
-import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRightLeft,
   ChevronDown,
@@ -34,9 +33,14 @@ import {
   X,
 } from "lucide-react";
 import { api } from "./api";
+import { BrowserView } from "./components/BrowserView";
+import { FtpView } from "./components/FtpView";
 import { HostDrawer } from "./components/HostDrawer";
+import { RdpView } from "./components/RdpView";
+import { SerialView } from "./components/SerialView";
 import { SftpView } from "./components/SftpView";
 import { SshView } from "./components/SshView";
+import { TelnetView } from "./components/TelnetView";
 import { TerminalView } from "./components/TerminalView";
 import { TermsView } from "./components/TermsView";
 import { UpdateModal } from "./components/UpdateModal";
@@ -109,16 +113,30 @@ function parseQuickConnect(raw: string): {
   if (/^https?:\/\//i.test(cleaned)) {
     return { protocol: "browser", username: "", hostname: cleaned, port: 443, useCloudflared };
   }
-  const prefixMatch = cleaned.match(/^(ssh|sftp|ftp|rdp|vnc|telnet)\s+(.+)$/i);
-  if (prefixMatch) {
-    protocol = prefixMatch[1].toLowerCase() as Protocol;
-    cleaned = prefixMatch[2].trim();
+
+  const uriMatch = cleaned.match(/^(ssh|sftp|ftp|rdp|vnc|telnet|serial|mosh):\/\/(.+)$/i);
+  if (uriMatch) {
+    const rawProto = uriMatch[1].toLowerCase();
+    protocol = (rawProto === "mosh" ? "ssh" : rawProto) as Protocol;
+    cleaned = uriMatch[2].trim();
+  } else {
+    const prefixMatch = cleaned.match(/^(ssh|sftp|ftp|rdp|vnc|telnet|serial|mosh)\s+(.+)$/i);
+    if (prefixMatch) {
+      const rawProto = prefixMatch[1].toLowerCase();
+      protocol = (rawProto === "mosh" ? "ssh" : rawProto) as Protocol;
+      cleaned = prefixMatch[2].trim();
+    }
   }
 
-  let port = DEFAULT_PORTS[protocol];
+  if (/^(cf|cloudflared)\s+/i.test(cleaned)) {
+    useCloudflared = true;
+    cleaned = cleaned.replace(/^(cf|cloudflared)\s+/i, "").trim();
+  }
+
+  let explicitPort = 0;
   const portFlag = cleaned.match(/(?:-p|--port)\s+(\d+)/i);
   if (portFlag) {
-    port = Number(portFlag[1]) || port;
+    explicitPort = Number(portFlag[1]) || 0;
     cleaned = cleaned.replace(portFlag[0], "").trim();
   }
 
@@ -132,12 +150,43 @@ function parseQuickConnect(raw: string): {
   const colonMatch = cleaned.match(/^([^:\s]+):(\d+)$/);
   if (colonMatch) {
     cleaned = colonMatch[1];
-    port = Number(colonMatch[2]) || port;
+    explicitPort = Number(colonMatch[2]) || explicitPort;
   }
 
-  const hostname = cleaned.split(/\s+/)[0] ?? "";
+  const hostname = (cleaned.split(/\s+/)[0] ?? "").replace(/\/+$/, "");
   if (!hostname) return null;
+
+  if (/\.(cfargotunnel\.com|trycloudflare\.com)$/i.test(hostname)) {
+    useCloudflared = true;
+  }
+
+  const port = useCloudflared
+    ? explicitPort
+    : explicitPort || DEFAULT_PORTS[protocol];
   return { protocol, username, hostname, port, useCloudflared };
+}
+
+function protocolToTabKind(protocol: Protocol): SessionTab["kind"] {
+  switch (protocol) {
+    case "ssh":
+      return "ssh";
+    case "sftp":
+      return "sftp";
+    case "vnc":
+      return "vnc";
+    case "rdp":
+      return "rdp";
+    case "telnet":
+      return "telnet";
+    case "serial":
+      return "serial";
+    case "ftp":
+      return "ftp";
+    case "browser":
+      return "browser";
+    case "local":
+      return "local-pty";
+  }
 }
 
 export default function App() {
@@ -185,6 +234,7 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingHost, setEditingHost] = useState<HostEntry | null>(null);
   const [prefillAddress, setPrefillAddress] = useState("");
+  const [prefillProtocol, setPrefillProtocol] = useState<Protocol>("ssh");
 
   const [tabs, setTabs] = useState<SessionTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>("__vault__");
@@ -380,11 +430,11 @@ export default function App() {
     let targetHost = host.hostname;
     let targetPort = host.port || DEFAULT_PORTS[host.protocol];
     const displayPort = host.useCloudflared
-      ? host.preroutedPort
-        ? DEFAULT_PORTS[host.protocol]
-        : host.port || DEFAULT_PORTS[host.protocol]
+      ? !host.preroutedPort && host.port > 0
+        ? host.port
+        : undefined
       : targetPort;
-    let routedEndpoint = `${host.hostname}${targetPort ? `:${targetPort}` : ""}`;
+    let routedEndpoint = `${host.hostname}${displayPort ? `:${displayPort}` : ""}`;
     let tunnelSessionKey: string | undefined;
 
     if (host.useCloudflared) {
@@ -429,12 +479,7 @@ export default function App() {
       {
         id: tabId,
         title: host.name,
-        kind:
-          host.protocol === "ssh"
-            ? "ssh"
-            : host.protocol === "vnc"
-              ? "vnc"
-              : "placeholder",
+        kind: protocolToTabKind(host.protocol),
         protocol: host.protocol,
         subtitle: `${host.username ? `${host.username}@` : ""}${host.hostname}`,
         hostId: host.id,
@@ -458,7 +503,12 @@ export default function App() {
     const id = `qc-${crypto.randomUUID()}`;
     let targetHost = parsed.hostname;
     let targetPort = parsed.port || DEFAULT_PORTS[parsed.protocol];
-    let routedEndpoint = `${parsed.hostname}:${targetPort}`;
+    const displayPort = parsed.useCloudflared
+      ? parsed.port > 0
+        ? parsed.port
+        : undefined
+      : targetPort;
+    let routedEndpoint = `${parsed.hostname}${displayPort ? `:${displayPort}` : ""}`;
     let tunnelSessionKey: string | undefined;
 
     if (parsed.useCloudflared) {
@@ -467,7 +517,7 @@ export default function App() {
           id,
           parsed.hostname,
           parsed.protocol,
-          null,
+          parsed.port > 0 ? parsed.port : null,
         );
         tunnelSessionKey = info.sessionKey;
         targetHost = info.localHost;
@@ -484,17 +534,13 @@ export default function App() {
       {
         id,
         title: parsed.hostname,
-        kind:
-          parsed.protocol === "ssh"
-            ? "ssh"
-            : parsed.protocol === "vnc"
-              ? "vnc"
-              : "placeholder",
+        kind: protocolToTabKind(parsed.protocol),
         protocol: parsed.protocol,
         subtitle: `${parsed.username ? `${parsed.username}@` : ""}${parsed.hostname}`,
         targetHost,
         targetPort,
         displayHostname: parsed.hostname,
+        displayPort,
         username: parsed.username,
         routedEndpoint,
         tunnelSessionKey,
@@ -523,6 +569,38 @@ export default function App() {
       }
       return next;
     });
+  };
+
+  const restartTabTunnel = async (tab: SessionTab) => {
+    const key = tab.tunnelSessionKey ?? tab.id;
+    const hostName = tab.displayHostname ?? tab.targetHost ?? "";
+    const customPort =
+      tab.host && !tab.host.preroutedPort && tab.host.port > 0
+        ? tab.host.port
+        : tab.displayPort && tab.displayPort > 0
+          ? tab.displayPort
+          : null;
+    const info = await api.startCloudflaredTunnel(
+      key,
+      hostName,
+      tab.protocol,
+      customPort,
+    );
+    const routed = `${info.localHost}:${info.localPort}`;
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.id === tab.id
+          ? {
+              ...t,
+              tunnelSessionKey: info.sessionKey,
+              targetHost: info.localHost,
+              targetPort: info.localPort,
+              routedEndpoint: routed,
+            }
+          : t,
+      ),
+    );
+    return { host: info.localHost, port: info.localPort };
   };
 
   const handleSaveHost = async (input: CreateHostInput, existingId?: string) => {
@@ -812,14 +890,14 @@ export default function App() {
 
         {/* + Tab Menu */}
         <div className="kb-no-drag relative ml-1">
-          <MagneticButton
-            strength={0.22}
+          <button
+            type="button"
             onClick={() => setNewTabMenuOpen((v) => !v)}
             title="New tab"
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--t-titlebar-muted)] hover:bg-[var(--t-titlebar-hover)] hover:text-white"
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--t-titlebar-muted)] transition-colors hover:bg-[var(--t-titlebar-hover)] hover:text-white active:scale-95"
           >
             <Plus className="h-4 w-4" />
-          </MagneticButton>
+          </button>
           <OriginMenu open={newTabMenuOpen} onClose={() => setNewTabMenuOpen(false)} origin="top left">
             {appInfo?.availableShells.map((sh) => (
               <MenuItem
@@ -919,16 +997,14 @@ export default function App() {
       {/* BODY                                                              */}
       {/* ================================================================= */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <AnimatePresence initial={false}>
-          {activeTabId === "__vault__" && sidebarOpen && (
-            <motion.aside
-              initial={{ width: 0, opacity: 0 }}
-              animate={{ width: 222, opacity: 1 }}
-              exit={{ width: 0, opacity: 0 }}
-              transition={{ type: "spring", stiffness: 420, damping: 38 }}
-              className="flex shrink-0 flex-col overflow-hidden border-r border-[var(--t-border)] bg-[var(--t-sidebar)] shadow-[1px_0_0_var(--t-border)]"
-            >
-              <div className="flex w-[222px] flex-1 flex-col p-3">
+        <aside
+          className={
+            activeTabId === "__vault__" && sidebarOpen
+              ? "flex w-[222px] shrink-0 flex-col border-r border-[var(--t-border)] bg-[var(--t-sidebar)] shadow-[1px_0_0_var(--t-border)]"
+              : "hidden"
+          }
+        >
+          <div className="flex w-[222px] flex-1 flex-col p-3">
                 <div className="space-y-0.5">
                   {primaryNav.map((item) => {
                     const active = nav === item.id;
@@ -1029,9 +1105,7 @@ export default function App() {
                   </button>
                 </div>
               </div>
-            </motion.aside>
-          )}
-        </AnimatePresence>
+            </aside>
 
         <main className="relative min-w-0 flex-1 overflow-hidden">
           {tabs.map((tab) => {
@@ -1069,6 +1143,9 @@ export default function App() {
                       const created = await api.createSnippet(input);
                       setSnippets((prev) => [created, ...prev]);
                     }}
+                    onRestartTunnel={
+                      tab.tunnelSessionKey ? () => restartTabTunnel(tab) : undefined
+                    }
                     onOpenSftp={
                       tab.hostId ? () => openSftpTab(tab.hostId) : () => openSftpTab()
                     }
@@ -1097,6 +1174,9 @@ export default function App() {
                     initialUsername={tab.username ?? ""}
                     tunneled={Boolean(tab.tunnelSessionKey)}
                     active={isActive}
+                    onRestartTunnel={
+                      tab.tunnelSessionKey ? () => restartTabTunnel(tab) : undefined
+                    }
                     onPasswordSaved={() => {
                       void api.listHosts().then(setHosts).catch(() => {});
                     }}
@@ -1109,6 +1189,85 @@ export default function App() {
                         "VNC session established",
                       );
                     }}
+                  />
+                ) : tab.kind === "rdp" && tab.targetHost && tab.targetPort ? (
+                  <RdpView
+                    hostId={tab.hostId}
+                    targetHost={tab.targetHost}
+                    targetPort={tab.targetPort}
+                    displayHostname={tab.displayHostname ?? tab.targetHost}
+                    displayPort={tab.displayPort}
+                    initialUsername={tab.username ?? ""}
+                    tunneled={Boolean(tab.tunnelSessionKey)}
+                    onRestartTunnel={
+                      tab.tunnelSessionKey ? () => restartTabTunnel(tab) : undefined
+                    }
+                    onPasswordSaved={() => {
+                      void api.listHosts().then(setHosts).catch(() => {});
+                    }}
+                    onLaunched={(msg) => {
+                      void logEvent(
+                        tab.title,
+                        "rdp",
+                        tab.routedEndpoint ?? tab.targetHost ?? "",
+                        "launched",
+                        msg,
+                      );
+                    }}
+                  />
+                ) : tab.kind === "telnet" && tab.targetHost && tab.targetPort ? (
+                  <TelnetView
+                    targetHost={tab.targetHost}
+                    targetPort={tab.targetPort}
+                    displayHostname={tab.displayHostname ?? tab.targetHost}
+                    displayPort={tab.displayPort}
+                    tunneled={Boolean(tab.tunnelSessionKey)}
+                    active={isActive}
+                    terminalThemeId={terminalThemeId}
+                    onRestartTunnel={
+                      tab.tunnelSessionKey ? () => restartTabTunnel(tab) : undefined
+                    }
+                    onConnected={() => {
+                      void logEvent(
+                        tab.title,
+                        "telnet",
+                        tab.routedEndpoint ?? tab.targetHost ?? "",
+                        "connected",
+                        "Telnet connected",
+                      );
+                    }}
+                  />
+                ) : tab.kind === "serial" ? (
+                  <SerialView
+                    initialPort={tab.displayHostname ?? tab.targetHost ?? "COM3"}
+                    active={isActive}
+                    terminalThemeId={terminalThemeId}
+                    onConnected={(port, baud) => {
+                      void logEvent(
+                        tab.title,
+                        "serial",
+                        port,
+                        "connected",
+                        `Opened ${port} @ ${baud} baud`,
+                      );
+                    }}
+                  />
+                ) : tab.kind === "ftp" && tab.targetHost && tab.targetPort ? (
+                  <FtpView
+                    hostId={tab.hostId}
+                    targetHost={tab.targetHost}
+                    targetPort={tab.targetPort}
+                    displayHostname={tab.displayHostname ?? tab.targetHost}
+                    initialUsername={tab.username ?? "anonymous"}
+                    onPasswordSaved={() => {
+                      void api.listHosts().then(setHosts).catch(() => {});
+                    }}
+                  />
+                ) : tab.kind === "browser" ? (
+                  <BrowserView
+                    initialUrl={tab.displayHostname ?? tab.targetHost ?? "https://example.com"}
+                    tunneled={Boolean(tab.tunnelSessionKey)}
+                    routedEndpoint={tab.routedEndpoint}
                   />
                 ) : (
                   <div className="flex h-full items-center justify-center bg-[var(--t-canvas)] p-8">
@@ -1172,6 +1331,7 @@ export default function App() {
                             onClick={() => {
                               setEditingHost(null);
                               setPrefillAddress("");
+                              setPrefillProtocol("ssh");
                               setDrawerOpen(true);
                             }}
                             className="flex h-full items-center gap-1.5 rounded-l-lg px-3.5 text-[13.5px] font-semibold text-[var(--t-text)] hover:bg-[var(--t-hover)]"
@@ -1201,6 +1361,7 @@ export default function App() {
                                   onClick={() => {
                                     setEditingHost(null);
                                     setPrefillAddress("");
+                                    setPrefillProtocol(proto);
                                     setDrawerOpen(true);
                                     setNewHostMenuOpen(false);
                                   }}
@@ -1226,6 +1387,7 @@ export default function App() {
                           onClick={() => {
                             setEditingHost(null);
                             setPrefillAddress("COM3");
+                            setPrefillProtocol("serial");
                             setDrawerOpen(true);
                           }}
                           className="flex h-[34px] items-center gap-2 rounded-lg px-3 text-[13.5px] font-semibold text-[var(--t-text)] hover:bg-[var(--t-hover)]"
@@ -1644,19 +1806,22 @@ export default function App() {
                 </div>
               )}
 
-              {(nav === "browser" || nav === "x11") && (
+              {nav === "browser" && (
+                <BrowserView initialUrl="https://dash.cloudflare.com" />
+              )}
+
+              {nav === "x11" && (
                 <div className="flex h-full items-center justify-center p-8">
                   <div className="rounded-2xl border border-[var(--t-border)] bg-[var(--t-surface)] px-10 py-8 text-center shadow-xs">
                     <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-[var(--t-border)] bg-[var(--t-surface-elevated)]">
-                      {nav === "browser" ? (
-                        <ProtocolIcon protocol="browser" className="h-6 w-6" />
-                      ) : (
-                        <Monitor className="h-6 w-6 text-[var(--t-text)]" />
-                      )}
+                      <Monitor className="h-6 w-6 text-[var(--t-text)]" />
                     </div>
                     <h2 className="mt-3 text-base font-semibold text-[var(--t-text)]">
-                      {nav === "browser" ? "Integrated Browser" : "X11 Server"}
+                      X11 Server
                     </h2>
+                    <p className="mt-1 max-w-sm text-xs text-[var(--t-text-muted)]">
+                      Configure X11 forwarding inside SSH sessions or connect via VNC for full graphical desktop control.
+                    </p>
                   </div>
                 </div>
               )}
@@ -1678,7 +1843,7 @@ export default function App() {
                         className="h-10 w-10 rounded-xl border border-[var(--t-border)]"
                       />
                       <h1 className="text-[20px] font-semibold text-[var(--t-text)]">
-                        Settings &amp; Updates
+                        KnitBox - Remote Client · Settings &amp; Updates
                       </h1>
                     </div>
 
@@ -1691,7 +1856,7 @@ export default function App() {
                           </div>
                           <div className="mt-0.5 text-xs text-[var(--t-text-muted)]">
                             {updateMessage ??
-                              `Installed v${appInfo?.version ?? "0.1.0"} • Config & vault preserved in %APPDATA%\\KnitBox`}
+                              `Installed v${appInfo?.version ?? "1.0.0"} • Config & vault preserved in %APPDATA%\\KnitBox`}
                           </div>
                         </div>
 
@@ -1847,11 +2012,13 @@ export default function App() {
         open={drawerOpen}
         initial={editingHost}
         prefillAddress={prefillAddress}
+        prefillProtocol={prefillProtocol}
         groups={groups}
         onClose={() => {
           setDrawerOpen(false);
           setEditingHost(null);
           setPrefillAddress("");
+          setPrefillProtocol("ssh");
         }}
         onSave={handleSaveHost}
       />

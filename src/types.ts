@@ -211,10 +211,30 @@ export interface SshConnectResult {
   fingerprint: string;
 }
 
+export interface SerialPortInfoItem {
+  portName: string;
+  description: string;
+}
+
+export interface FtpConnectResult {
+  sessionId: string;
+  cwd: string;
+}
+
 export interface SessionTab {
   id: string;
   title: string;
-  kind: "local-pty" | "ssh" | "sftp" | "vnc" | "placeholder";
+  kind:
+    | "local-pty"
+    | "ssh"
+    | "sftp"
+    | "vnc"
+    | "rdp"
+    | "telnet"
+    | "serial"
+    | "ftp"
+    | "browser"
+    | "placeholder";
   shellCommand?: string;
   protocol: Protocol;
   subtitle?: string;

@@ -11,8 +11,10 @@ import {
   Lock,
   Play,
   Plus,
+  RotateCw,
   Search,
   User,
+  Wifi,
 } from "lucide-react";
 import { api } from "../api";
 import { getTerminalTheme } from "../data/terminalThemes";
@@ -33,6 +35,7 @@ interface SshViewProps {
   terminalThemeId: string;
   snippets: Snippet[];
   onCreateSnippet: (input: CreateSnippetInput) => Promise<void>;
+  onRestartTunnel?: () => Promise<{ host: string; port: number }>;
   onOpenSftp?: () => void;
   onPasswordSaved?: () => void;
   onAuthenticated?: (fingerprint: string) => void;
@@ -51,6 +54,7 @@ export function SshView({
   terminalThemeId,
   snippets,
   onCreateSnippet,
+  onRestartTunnel,
   onOpenSftp,
   onPasswordSaved,
   onAuthenticated,
@@ -60,10 +64,26 @@ export function SshView({
   const fitRef = useRef<FitAddon | null>(null);
   const sessionRef = useRef<string | null>(null);
   const disposedRef = useRef(false);
+  const retryTimerRef = useRef<number | null>(null);
+  const retryCountRef = useRef(0);
+  const liveEndpointRef = useRef<{ host: string; port: number }>({
+    host: targetHost,
+    port: targetPort,
+  });
+  const credsRef = useRef<{
+    authUser: string;
+    authPassword?: string;
+    authKeyPath?: string;
+    authPassphrase?: string;
+  }>({ authUser: initialUsername });
 
-  const [phase, setPhase] = useState<"connecting" | "auth" | "connected" | "exited">(
-    initialUsername.trim() ? "connecting" : "auth",
-  );
+  const [phase, setPhase] = useState<
+    "connecting" | "auth" | "connected" | "reconnecting" | "exited"
+  >(initialUsername.trim() ? "connecting" : "auth");
+  const [autoReconnect, setAutoReconnect] = useState(true);
+  const autoReconnectRef = useRef(autoReconnect);
+  autoReconnectRef.current = autoReconnect;
+  const [retryStatus, setRetryStatus] = useState<string | null>(null);
   const [username, setUsername] = useState(initialUsername);
   const [password, setPassword] = useState("");
   const [savePassword, setSavePassword] = useState(Boolean(hostId));
@@ -149,19 +169,26 @@ export function SshView({
     authKeyPath?: string,
     authPassphrase?: string,
     shouldSavePassword?: boolean,
+    isRetry = false,
   ) => {
     setError(null);
     setBtnState("loading");
-    if (phase !== "auth") setPhase("connecting");
+    credsRef.current = { authUser, authPassword, authKeyPath, authPassphrase };
+    if (!isRetry && phase !== "auth") setPhase("connecting");
 
     try {
+      if (isRetry && tunneled && onRestartTunnel) {
+        const restarted = await onRestartTunnel();
+        liveEndpointRef.current = restarted;
+      }
+
       const cols = termRef.current?.cols || 100;
       const rows = termRef.current?.rows || 30;
       const res = await api.connectSsh({
         hostId,
         tunnelSessionKey,
-        host: targetHost,
-        port: targetPort,
+        host: liveEndpointRef.current.host,
+        port: liveEndpointRef.current.port,
         displayHostname,
         displayPort,
         username: authUser.trim(),
@@ -183,8 +210,13 @@ export function SshView({
       }
 
       sessionRef.current = res.sessionId;
+      retryCountRef.current = 0;
+      setRetryStatus(null);
       setBtnState("done");
       setPhase("connected");
+      if (isRetry) {
+        termRef.current?.writeln("\r\n\x1b[32m[Mosh resilience: connection restored]\x1b[0m");
+      }
       onAuthenticated?.(res.fingerprint);
 
       requestAnimationFrame(() => {
@@ -205,6 +237,10 @@ export function SshView({
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setBtnState("idle");
+      if (isRetry && autoReconnectRef.current && retryCountRef.current < 10 && !msg.startsWith("AUTH_REQUIRED:")) {
+        scheduleAutoReconnect(msg);
+        return;
+      }
       if (msg.startsWith("AUTH_REQUIRED:")) {
         const clean = msg.replace(/^AUTH_REQUIRED:\s*/, "");
         setError(authPassword || authKeyPath ? clean : null);
@@ -214,6 +250,30 @@ export function SshView({
         setPhase("auth");
       }
     }
+  };
+
+  const scheduleAutoReconnect = (reason?: string) => {
+    if (disposedRef.current) return;
+    if (!autoReconnectRef.current || retryCountRef.current >= 10) {
+      setPhase("exited");
+      return;
+    }
+    retryCountRef.current += 1;
+    const attempt = retryCountRef.current;
+    const delaySec = Math.min(12, Math.round(1.5 * Math.pow(1.45, attempt - 1)));
+    setPhase("reconnecting");
+    setRetryStatus(`Reconnecting #${attempt} in ${delaySec}s`);
+    if (attempt === 1) {
+      termRef.current?.writeln(
+        `\r\n\x1b[33m[Network interruption detected${reason ? `: ${reason}` : ""} — Mosh auto-reconnect active]\x1b[0m`,
+      );
+    }
+    if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+    retryTimerRef.current = window.setTimeout(() => {
+      if (disposedRef.current) return;
+      const c = credsRef.current;
+      void startTerminal(c.authUser, c.authPassword, c.authKeyPath, c.authPassphrase, false, true);
+    }, delaySec * 1000);
   };
 
   useEffect(() => {
@@ -255,13 +315,20 @@ export function SshView({
           }
         },
       );
-      unlistenExit = await listen<{ sessionId: string }>("ssh-exit", (ev) => {
-        if (ev.payload.sessionId === sessionRef.current) {
-          term.writeln("\r\n\x1b[90m[SSH connection closed]\x1b[0m");
-          sessionRef.current = null;
-          setPhase("exited");
-        }
-      });
+      unlistenExit = await listen<{ sessionId: string; cleanExit?: boolean }>(
+        "ssh-exit",
+        (ev) => {
+          if (ev.payload.sessionId === sessionRef.current) {
+            sessionRef.current = null;
+            if (!ev.payload.cleanExit && autoReconnectRef.current) {
+              scheduleAutoReconnect();
+            } else {
+              term.writeln("\r\n\x1b[90m[SSH connection closed]\x1b[0m");
+              setPhase("exited");
+            }
+          }
+        },
+      );
 
       if (initialUsername.trim()) {
         void startTerminal(initialUsername.trim());
@@ -285,6 +352,10 @@ export function SshView({
 
     return () => {
       disposedRef.current = true;
+      if (retryTimerRef.current) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
       ro.disconnect();
       unlistenOut?.();
       unlistenExit?.();
@@ -334,6 +405,19 @@ export function SshView({
           </div>
 
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setAutoReconnect((v) => !v)}
+              title="Toggle Mosh-style auto-reconnect on minor network drops"
+              className={`flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] font-semibold transition ${
+                autoReconnect
+                  ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
+                  : "border-white/15 bg-white/8 text-[#9aa4bf] hover:bg-white/15"
+              }`}
+            >
+              <Wifi className="h-3 w-3" />
+              <span>Auto-Reconnect</span>
+            </button>
             {onOpenSftp && (
               <button
                 type="button"
@@ -613,14 +697,32 @@ export function SshView({
         </div>
       )}
 
+      {phase === "reconnecting" && (
+        <div className="absolute right-4 bottom-3 z-20 flex items-center gap-2 rounded-lg border border-amber-400/40 bg-[#1b1f2e]/95 px-3 py-1.5 text-xs text-amber-200 shadow-md">
+          <RotateCw className="h-3.5 w-3.5 animate-spin text-amber-400" />
+          <span>{retryStatus ?? "Reconnecting…"}</span>
+          <button
+            type="button"
+            onClick={() => {
+              if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+              const c = credsRef.current;
+              void startTerminal(c.authUser, c.authPassword, c.authKeyPath, c.authPassphrase, false, true);
+            }}
+            className="rounded bg-[#1085ee] px-2 py-0.5 font-semibold text-white hover:bg-[#2693ff]"
+          >
+            Retry Now
+          </button>
+        </div>
+      )}
+
       {phase === "exited" && (
         <div className="absolute right-4 bottom-3 z-20 flex items-center gap-2 rounded-lg border border-white/15 bg-[#1b1f2e]/95 px-3 py-1.5 text-xs text-[#b8c1d9] shadow-md">
           <span>Disconnected</span>
           <button
             type="button"
             onClick={() => {
-              setPhase("auth");
-              setBtnState("idle");
+              const c = credsRef.current;
+              void startTerminal(c.authUser, c.authPassword, c.authKeyPath, c.authPassphrase, false, true);
             }}
             className="rounded bg-[#1085ee] px-2 py-0.5 font-semibold text-white hover:bg-[#2693ff]"
           >

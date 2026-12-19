@@ -28,7 +28,7 @@ struct PtySession {
     master: Box<dyn MasterPty + Send>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct PtyManager {
     sessions: Arc<Mutex<HashMap<String, PtySession>>>,
 }

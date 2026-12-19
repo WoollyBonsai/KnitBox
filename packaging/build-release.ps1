@@ -105,21 +105,23 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 if ($setupExe) {
-    Copy-Item $setupExe.FullName (Join-Path $releaseDir $setupExe.Name) -Force
+    # Normalize asset filename without spaces so GitHub Release download URLs match verbatim
+    $cleanSetupName = "KnitBox-Remote-Client_${Version}_x64-setup.exe"
+    Copy-Item $setupExe.FullName (Join-Path $releaseDir $cleanSetupName) -Force
     $sigFile = "$($setupExe.FullName).sig"
     if (Test-Path $sigFile) {
-        Copy-Item $sigFile (Join-Path $releaseDir "$($setupExe.Name).sig") -Force
+        Copy-Item $sigFile (Join-Path $releaseDir "${cleanSetupName}.sig") -Force
         $sigText = (Get-Content $sigFile -Raw).Trim()
         $setupBytes = (Get-Item $setupExe.FullName).Length
         $latestJson = @{
             version = $Version
-            notes = "KnitBox v$Version release"
+            notes = "KnitBox - Remote Client v$Version release"
             size = $setupBytes
             pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
             platforms = @{
                 "windows-x86_64" = @{
                     signature = $sigText
-                    url = "https://github.com/WoollyBonsai/KnitBox/releases/download/v$Version/$($setupExe.Name)"
+                    url = "https://github.com/WoollyBonsai/KnitBox/releases/download/v$Version/$cleanSetupName"
                 }
             }
         } | ConvertTo-Json -Depth 5

@@ -16,7 +16,7 @@
     ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>KnitBox</DisplayName>
+    <DisplayName>KnitBox - Remote Client</DisplayName>
     <PublisherDisplayName>WoollyBonsai</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
@@ -32,7 +32,7 @@
   <Applications>
     <Application Id="KnitBox" Executable="knitbox.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="KnitBox"
+        DisplayName="KnitBox - Remote Client"
         Description="All-in-one remote access client (SSH, RDP, VNC, SFTP, FTP, browser, X11, Cloudflare tunnels &amp; WARP)"
         BackgroundColor="#0e111a"
         Square150x150Logo="Assets\Square150x150Logo.png"

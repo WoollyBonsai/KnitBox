@@ -17,6 +17,8 @@
 !macroend
 
 !macro KNITBOX_REFRESH_DESKTOP_SHORTCUT
+  ; Clean legacy shortcut name from 0.1.x releases as well as current product name
+  Delete "$DESKTOP\KnitBox.lnk"
   Delete "$DESKTOP\${PRODUCTNAME}.lnk"
   CreateShortcut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe" "" "$INSTDIR\icons\knitbox-${VERSION}.ico" 0
   !insertmacro SetLnkAppUserModelId "$DESKTOP\${PRODUCTNAME}.lnk"
