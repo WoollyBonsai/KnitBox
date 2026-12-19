@@ -4,35 +4,41 @@ export interface TermsClause {
   body: string;
 }
 
-/**
- * Swap the copy below with your custom fun Terms & Conditions text anytime!
- * Bump TERMS_VERSION to re-prompt users once on next launch.
- */
-export const TERMS_VERSION = "0.1-fun-draft";
+export const TERMS_VERSION = "1.0-prod-friday";
 
-export const TERMS_TITLE = "KnitBox Terms & Conditions (Placeholder Edition)";
+export const TERMS_TITLE = "KnitBox End-User License & Survival Agreement";
 export const TERMS_SUBTITLE =
-  "Licensed under GPL-3.0, powered by Rust, and awaiting your official fun legal lore.";
+  "Legally styled, spiritually GPL-3.0, and battle-tested against 4:59 PM Friday deploys.";
 
 export const TERMS_CLAUSES: TermsClause[] = [
   {
-    id: "section-1",
-    heading: "1. Draft Notice",
-    body: "This is the placeholder Terms & Conditions screen for KnitBox. Tell me the exact jokes, rules, and house covenants you want in here and I'll drop them straight into src/data/termsContent.ts.",
+    id: "clause-1",
+    heading: "Section 1. Acceptance & Caffeine Dependency",
+    body: "By clicking 'I Agree', installing KnitBox, or opening an SSH shell before your morning coffee has compiled, you acknowledge that this software is provided 'AS IS', without warranty of any kind — including any warranty that your staging environment is actually isolated from production.",
   },
   {
-    id: "section-2",
-    heading: "2. Actual License",
-    body: "Underneath the fun stuff, KnitBox is genuinely open-source software licensed under the GNU General Public License v3.0 (GPL-3.0). You're free to inspect, modify, and share it under those terms.",
+    id: "clause-2",
+    heading: "Section 2. The Friday 5:00 PM Covenant",
+    body: "You solemnly agree not to run unreviewed commands, kernel upgrades, or 'quick nginx tweaks' on production servers after 4:30 PM on a Friday. Should you violate this clause, KnitBox assumes zero liability for lost weekends, Slack pings, or sudden urges to become a goat farmer.",
   },
   {
-    id: "section-3",
-    heading: "3. Local-First Promise",
-    body: "Your hosts, keys, tunnels, and settings live locally on your machine (%APPDATA%\\KnitBox) with automatic pre-migration backups so updates never eat your config.",
+    id: "clause-3",
+    heading: "Section 3. Elevated Privileges & `rm -rf` Accountability",
+    body: "KnitBox faithfully transmits every keystroke you type, including `sudo rm -rf / --no-preserve-root` and `DROP TABLE users;` in the wrong terminal tab. Checking the terminal hostname banner twice is strictly cheaper than restoring from last Tuesday's backup (which nobody tested).",
   },
   {
-    id: "section-4",
-    heading: "4. Responsible Remote Access",
-    body: "Only connect to machines and tunnels you actually own or have permission to access. With great SSH power comes great `rm -rf` responsibility.",
+    id: "clause-4",
+    heading: "Section 4. Cloudflare Tunnels & The DNS Blame Protocol",
+    body: "When a connection fails, you agree to follow the Sacred Troubleshooting Order: (1) check if WARP is toggled, (2) check if the server is actually plugged in, (3) blame DNS anyway — because it is always DNS, even when it isn't.",
+  },
+  {
+    id: "clause-5",
+    heading: "Section 5. 'It Worked On My Machine' Exclusion",
+    body: "All hosts, snippets, keychain entries, and configs live safely in %APPDATA%\\KnitBox with automatic SQLite pre-migration backups. Consequently, 'the update ate my config' is officially deprecated as an excuse for missing standup.",
+  },
+  {
+    id: "clause-6",
+    heading: "Section 6. Actual Binding Open-Source License (GPL-3.0)",
+    body: "Memes aside: KnitBox is genuine free and open-source software licensed under the GNU General Public License v3.0 (GPL-3.0). No telemetry, no cloud lock-in, no subscription paywall to use port forwarding. Inspect the code, fork it, break it, and ship cool stuff.",
   },
 ];

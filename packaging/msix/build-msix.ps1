@@ -1,7 +1,4 @@
-﻿# Packs a built release knitbox.exe into an MSIX package using Windows SDK makeappx.exe.
-# For Microsoft Store submission, upload the unsigned MSIX — the Store signs it for free.
-# For direct sideloading, sign the resulting .msix with signtool.exe using a trusted certificate.
-
+﻿# Packs a built release knitbox.exe (and bundled binaries) into an MSIX package.
 param(
     [string]$Version = "0.1.0.0",
     [string]$OutDir = "dist-msix",
@@ -29,13 +26,21 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Path $assets -Force | Out-Null
 
 Copy-Item $ExePath (Join-Path $stage "knitbox.exe")
+
+if (Test-Path "src-tauri\binaries\cloudflared.exe") {
+    $binDir = Join-Path $stage "binaries"
+    New-Item -ItemType Directory -Path $binDir -Force | Out-Null
+    Copy-Item "src-tauri\binaries\cloudflared.exe" (Join-Path $binDir "cloudflared.exe")
+}
+
 Copy-Item "src-tauri\icons\128x128.png" (Join-Path $assets "StoreLogo.png")
 Copy-Item "src-tauri\icons\128x128.png" (Join-Path $assets "Square44x44Logo.png")
 Copy-Item "src-tauri\icons\128x128@2x.png" (Join-Path $assets "Square150x150Logo.png")
 
 $manifest = Get-Content "packaging\msix\AppxManifest.xml" -Raw
-$manifest = $manifest -replace 'Version="[^"]+"', "Version=`"$Version`""
-Set-Content -Path (Join-Path $stage "AppxManifest.xml") -Value $manifest -Encoding UTF8
+$manifest = $manifest -creplace 'Version="[^"]+"', "Version=`"$Version`""
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllText((Join-Path (Resolve-Path $stage) "AppxManifest.xml"), $manifest, $utf8NoBom)
 
 $outMsix = Join-Path $OutDir "KnitBox-$Version-x64.msix"
 & $makeappx pack /d $stage /p $outMsix /o
