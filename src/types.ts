@@ -29,6 +29,7 @@ export interface HostEntry {
   tags: string[];
   useCloudflared: boolean;
   preroutedPort: boolean;
+  hasPassword: boolean;
   notes: string;
   favorite: boolean;
   lastConnectedAt: string | null;
@@ -46,6 +47,8 @@ export interface CreateHostInput {
   tags: string[];
   useCloudflared: boolean;
   preroutedPort: boolean;
+  password?: string;
+  clearPassword?: boolean;
   notes: string;
   favorite: boolean;
 }
@@ -155,9 +158,39 @@ export interface AppInfo {
   version: string;
   dataDir: string;
   dbPath: string;
+  schemaVersion: number;
+  isMsix: boolean;
   os: string;
   arch: string;
   availableShells: ShellOption[];
+}
+
+export interface FsEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size: number;
+  modified: number | null;
+  permissions: string;
+}
+
+export interface LocalDirListing {
+  cwd: string;
+  entries: FsEntry[];
+}
+
+export interface SftpConnectResult {
+  sessionId: string;
+  cwd: string;
+}
+
+export interface SftpTransferProgress {
+  transferId: string;
+  fileName: string;
+  bytesDone: number;
+  totalBytes: number;
+  done: boolean;
+  error: string | null;
 }
 
 export type NavSection =
@@ -185,12 +218,14 @@ export interface SessionTab {
   shellCommand?: string;
   protocol: Protocol;
   subtitle?: string;
+  hostId?: string;
   targetHost?: string;
   targetPort?: number;
   displayHostname?: string;
   username?: string;
   routedEndpoint?: string;
   tunnelSessionKey?: string;
+  sftpInitialHostId?: string;
   host?: HostEntry;
 }
 

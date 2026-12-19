@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { check as checkUpdater, type Update } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRightLeft,
@@ -8,18 +10,21 @@ import {
   Clock,
   CloudOff,
   Code2,
+  Download,
   Fingerprint,
   Folder,
   Globe,
   KeyRound,
   LayoutGrid,
   List,
+  Lock,
   Menu,
   Minus,
   Monitor,
   Moon,
   Pencil,
   Plus,
+  RefreshCw,
   ScrollText,
   Server,
   Settings,
@@ -32,6 +37,7 @@ import {
 } from "lucide-react";
 import { api } from "./api";
 import { HostDrawer } from "./components/HostDrawer";
+import { SftpView } from "./components/SftpView";
 import { SshView } from "./components/SshView";
 import { TerminalView } from "./components/TerminalView";
 import { TermsView } from "./components/TermsView";
@@ -153,6 +159,13 @@ export default function App() {
   const [warpBusy, setWarpBusy] = useState(false);
   const [warpError, setWarpError] = useState<string | null>(null);
 
+  // Updater state
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
+  const [updateMessage, setUpdateMessage] = useState<string | null>(null);
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const [updatePct, setUpdatePct] = useState<number | null>(null);
+
   const [quickConnect, setQuickConnect] = useState("");
   const [emptyAddress, setEmptyAddress] = useState("");
   const [continueState, setContinueState] = useState<"idle" | "loading" | "done">("idle");
@@ -161,7 +174,6 @@ export default function App() {
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [selectedGroup, setSelectedGroup] = useState<string>("all");
 
-  // Origin-aware menu states
   const [menuOpen, setMenuOpen] = useState(false);
   const [vaultMenuOpen, setVaultMenuOpen] = useState(false);
   const [newTabMenuOpen, setNewTabMenuOpen] = useState(false);
@@ -170,12 +182,10 @@ export default function App() {
   const [groupMenuOpen, setGroupMenuOpen] = useState(false);
   const [newGroupName, setNewGroupName] = useState("");
 
-  // Drawer
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingHost, setEditingHost] = useState<HostEntry | null>(null);
   const [prefillAddress, setPrefillAddress] = useState("");
 
-  // Tabs
   const [tabs, setTabs] = useState<SessionTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>("__vault__");
 
@@ -214,6 +224,56 @@ export default function App() {
       setWarpError(err instanceof Error ? err.message : String(err));
     }
   }, []);
+
+  const runUpdateCheck = useCallback(async (silent = false) => {
+    if (appInfo?.isMsix) {
+      if (!silent) setUpdateMessage("Managed automatically by Microsoft Store.");
+      return;
+    }
+    setUpdateChecking(true);
+    if (!silent) setUpdateMessage("Checking GitHub Releases...");
+    try {
+      const update = await checkUpdater();
+      if (update) {
+        setAvailableUpdate(update);
+        setUpdateMessage(`Update v${update.version} available`);
+      } else {
+        setAvailableUpdate(null);
+        if (!silent) setUpdateMessage("You are on the latest version.");
+      }
+    } catch (err) {
+      if (!silent) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setUpdateMessage(`Update check: ${msg}`);
+      }
+    } finally {
+      setUpdateChecking(false);
+    }
+  }, [appInfo?.isMsix]);
+
+  const installAvailableUpdate = async () => {
+    if (!availableUpdate || updateInstalling) return;
+    setUpdateInstalling(true);
+    setUpdatePct(0);
+    let total = 0;
+    let downloaded = 0;
+    try {
+      await availableUpdate.downloadAndInstall((event) => {
+        if (event.event === "Started") {
+          total = event.data.contentLength ?? 0;
+        } else if (event.event === "Progress") {
+          downloaded += event.data.chunkLength;
+          if (total > 0) setUpdatePct(Math.min(100, Math.round((downloaded / total) * 100)));
+        } else if (event.event === "Finished") {
+          setUpdatePct(100);
+        }
+      });
+      await relaunch();
+    } catch (err) {
+      setUpdateMessage(err instanceof Error ? err.message : String(err));
+      setUpdateInstalling(false);
+    }
+  };
 
   const logEvent = useCallback(
     async (
@@ -263,6 +323,16 @@ export default function App() {
         if (s["terminal_theme"]) {
           setTerminalThemeId(s["terminal_theme"]);
         }
+        if (!info.isMsix) {
+          void checkUpdater()
+            .then((u) => {
+              if (u) {
+                setAvailableUpdate(u);
+                setUpdateMessage(`Update v${u.version} available`);
+              }
+            })
+            .catch(() => {});
+        }
       } finally {
         setBootLoaded(true);
       }
@@ -276,7 +346,7 @@ export default function App() {
     if (next === nav) return;
     setSectionLoading(true);
     setNav(next);
-    window.setTimeout(() => setSectionLoading(false), 150);
+    window.setTimeout(() => setSectionLoading(false), 140);
   };
 
   const acceptedTerms = settings["terms_accepted_version"] ?? null;
@@ -297,16 +367,23 @@ export default function App() {
     void logEvent(label, "local", command, "started", "Local shell");
   };
 
-  const openSftpTab = () => {
-    const existing = tabs.find((t) => t.kind === "sftp");
+  const openSftpTab = (initialHostId?: string) => {
+    const id = initialHostId ? `sftp-${initialHostId}` : "sftp-main";
+    const existing = tabs.find((t) => t.id === id);
     if (existing) {
       setActiveTabId(existing.id);
       return;
     }
-    const id = "sftp-main";
+    const hostObj = initialHostId ? hosts.find((h) => h.id === initialHostId) : undefined;
     setTabs((prev) => [
       ...prev,
-      { id, title: "SFTP", kind: "sftp", protocol: "sftp" },
+      {
+        id,
+        title: hostObj ? `SFTP: ${hostObj.name}` : "SFTP",
+        kind: "sftp",
+        protocol: "sftp",
+        sftpInitialHostId: initialHostId,
+      },
     ]);
     setActiveTabId(id);
   };
@@ -314,6 +391,10 @@ export default function App() {
   const openHostTab = async (host: HostEntry) => {
     if (host.protocol === "local") {
       openLocalShell(host.name, host.hostname || "powershell.exe");
+      return;
+    }
+    if (host.protocol === "sftp") {
+      openSftpTab(host.id);
       return;
     }
 
@@ -368,6 +449,7 @@ export default function App() {
         kind: host.protocol === "ssh" ? "ssh" : "placeholder",
         protocol: host.protocol,
         subtitle: `${host.username ? `${host.username}@` : ""}${host.hostname}`,
+        hostId: host.id,
         targetHost,
         targetPort,
         displayHostname: host.hostname,
@@ -474,6 +556,7 @@ export default function App() {
       groupId: host.groupId,
       useCloudflared: host.useCloudflared,
       preroutedPort: host.preroutedPort,
+      clearPassword: false,
       tags: host.tags,
       notes: host.notes,
       favorite: !host.favorite,
@@ -545,17 +628,17 @@ export default function App() {
   const appWindow = () => getCurrentWindow();
 
   const primaryNav: { id: NavSection; label: string; icon: React.ReactNode }[] = [
-    { id: "hosts", label: "Hosts", icon: <Server className="h-4 w-4" /> },
-    { id: "keychain", label: "Keychain", icon: <KeyRound className="h-4 w-4" /> },
-    { id: "port_forwarding", label: "Port Forwarding", icon: <ArrowRightLeft className="h-4 w-4" /> },
-    { id: "snippets", label: "Snippets", icon: <Code2 className="h-4 w-4" /> },
-    { id: "known_hosts", label: "Known Hosts", icon: <Fingerprint className="h-4 w-4" /> },
-    { id: "logs", label: "Logs", icon: <Clock className="h-4 w-4" /> },
+    { id: "hosts", label: "Hosts", icon: <Server className="h-[17px] w-[17px]" /> },
+    { id: "keychain", label: "Keychain", icon: <KeyRound className="h-[17px] w-[17px]" /> },
+    { id: "port_forwarding", label: "Port Forwarding", icon: <ArrowRightLeft className="h-[17px] w-[17px]" /> },
+    { id: "snippets", label: "Snippets", icon: <Code2 className="h-[17px] w-[17px]" /> },
+    { id: "known_hosts", label: "Known Hosts", icon: <Fingerprint className="h-[17px] w-[17px]" /> },
+    { id: "logs", label: "Logs", icon: <Clock className="h-[17px] w-[17px]" /> },
   ];
 
   const extNav: { id: NavSection; label: string; icon: React.ReactNode }[] = [
-    { id: "browser", label: "Browser", icon: <Globe className="h-4 w-4" /> },
-    { id: "x11", label: "X11 Server", icon: <Monitor className="h-4 w-4" /> },
+    { id: "browser", label: "Browser", icon: <Globe className="h-[17px] w-[17px]" /> },
+    { id: "x11", label: "X11 Server", icon: <Monitor className="h-[17px] w-[17px]" /> },
   ];
 
   const startEmptyContinue = (e: React.FormEvent) => {
@@ -566,17 +649,17 @@ export default function App() {
       setPrefillAddress(emptyAddress.trim());
       setDrawerOpen(true);
       setContinueState("idle");
-    }, 160);
+    }, 150);
   };
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--t-canvas)] text-[var(--t-text)]">
       {/* ================================================================= */}
-      {/* TITLEBAR (#282b3d from uploaded swatch) + WARP TOGGLE IN TOP BAR  */}
+      {/* TITLEBAR (#282b3d) + WARP TOGGLE + UPDATE BADGE                   */}
       {/* ================================================================= */}
       <header
         data-tauri-drag-region
-        className="kb-drag-region relative z-40 flex h-[44px] shrink-0 items-center border-b border-[var(--t-titlebar-border)] bg-[var(--t-titlebar)] px-2 text-[var(--t-titlebar-text)]"
+        className="kb-drag-region relative z-40 flex h-[46px] shrink-0 items-center border-b border-[var(--t-titlebar-border)] bg-[var(--t-titlebar)] px-2 text-[var(--t-titlebar-text)]"
       >
         <div className="kb-no-drag relative mr-1.5">
           <button
@@ -613,7 +696,7 @@ export default function App() {
               }}
             />
             <MenuItem
-              label="Settings"
+              label="Settings & Updates"
               icon={<Settings className="h-3.5 w-3.5" />}
               onClick={() => {
                 switchSection("settings");
@@ -624,11 +707,11 @@ export default function App() {
         </div>
 
         {/* Vaults Split Pill */}
-        <div className="kb-no-drag relative mr-1.5 flex h-[30px] items-center rounded-lg bg-[var(--t-titlebar-tab)]">
+        <div className="kb-no-drag relative mr-1.5 flex h-[31px] items-center rounded-lg bg-[var(--t-titlebar-tab)]">
           <button
             type="button"
             onClick={() => setActiveTabId("__vault__")}
-            className={`flex h-full items-center gap-2 rounded-l-lg px-2.5 text-xs font-medium transition ${
+            className={`flex h-full items-center gap-2 rounded-l-lg px-2.5 text-[13px] font-semibold transition ${
               activeTabId === "__vault__"
                 ? "text-white"
                 : "text-[var(--t-titlebar-muted)] hover:text-white"
@@ -681,8 +764,8 @@ export default function App() {
         {/* SFTP Pill */}
         <button
           type="button"
-          onClick={openSftpTab}
-          className={`kb-no-drag mr-1.5 flex h-[30px] items-center gap-2 rounded-lg px-2.5 text-xs font-medium transition ${
+          onClick={() => openSftpTab()}
+          className={`kb-no-drag mr-1.5 flex h-[31px] items-center gap-2 rounded-lg px-2.5 text-[13px] font-semibold transition ${
             tabs.find((t) => t.id === activeTabId)?.kind === "sftp"
               ? "bg-[#434966] text-white"
               : "bg-[var(--t-titlebar-tab)]/75 text-[var(--t-titlebar-muted)] hover:bg-[var(--t-titlebar-hover)] hover:text-white"
@@ -695,21 +778,24 @@ export default function App() {
         {/* Session Tabs */}
         <div className="kb-no-drag flex min-w-0 items-center gap-1 overflow-x-auto">
           {tabs
-            .filter((t) => t.kind !== "sftp")
+            .filter((t) => !(t.kind === "sftp" && t.id === "sftp-main"))
             .map((tab) => {
               const isActive = activeTabId === tab.id;
               return (
                 <div
                   key={tab.id}
                   onClick={() => setActiveTabId(tab.id)}
-                  className={`flex h-[30px] max-w-[190px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs transition ${
+                  className={`flex h-[31px] max-w-[200px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-semibold transition ${
                     isActive
                       ? "bg-[#434966] text-white"
                       : "bg-[var(--t-titlebar-tab)]/60 text-[var(--t-titlebar-muted)] hover:bg-[var(--t-titlebar-hover)] hover:text-white"
                   }`}
                 >
                   {tab.kind === "local-pty" ? (
-                    <ShellIcon id={tab.title.toLowerCase().includes("cmd") ? "cmd" : "pwsh"} className="h-3.5 w-3.5 shrink-0" />
+                    <ShellIcon
+                      id={tab.title.toLowerCase().includes("cmd") ? "cmd" : "pwsh"}
+                      className="h-3.5 w-3.5 shrink-0"
+                    />
                   ) : (
                     <ProtocolIcon protocol={tab.protocol} className="h-3.5 w-3.5 shrink-0" />
                   )}
@@ -768,10 +854,21 @@ export default function App() {
 
         <div className="flex-1" />
 
-        {/* TOP NAVBAR WARP TOGGLE (Colorblind-safe: Icon + Text + Toggle!) */}
+        {availableUpdate && (
+          <button
+            type="button"
+            onClick={() => switchSection("settings")}
+            className="kb-no-drag mr-2 flex items-center gap-1.5 rounded-lg bg-[#1085ee] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#2693ff]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>v{availableUpdate.version}</span>
+          </button>
+        )}
+
+        {/* TOP NAVBAR WARP TOGGLE */}
         <div className="kb-no-drag mr-2 flex items-center gap-2 rounded-lg border border-white/12 bg-[var(--t-titlebar-tab)] px-2.5 py-1">
           <WarpBadgeIcon connected={Boolean(cfStatus?.warpConnected)} className="h-4 w-4" />
-          <span className="text-[11px] font-semibold tracking-wide text-white">
+          <span className="text-[11.5px] font-semibold tracking-wide text-white">
             {cfStatus?.warpFound
               ? cfStatus.warpConnected
                 ? "WARP ON"
@@ -787,7 +884,6 @@ export default function App() {
           />
         </div>
 
-        {/* Window Controls */}
         <div className="kb-no-drag flex items-center gap-0.5">
           <button
             type="button"
@@ -816,9 +912,8 @@ export default function App() {
         </div>
       </header>
 
-      {/* WARP / Tunnel Error Banner if triggered */}
       {warpError && (
-        <div className="flex items-center justify-between border-b border-[var(--t-danger)]/30 bg-[var(--t-danger)]/10 px-4 py-1.5 text-xs text-[var(--t-danger)]">
+        <div className="flex items-center justify-between border-b border-[var(--t-danger)]/30 bg-[var(--t-danger)]/10 px-4 py-1.5 text-xs font-medium text-[var(--t-danger)]">
           <span>{warpError}</span>
           <button type="button" onClick={() => setWarpError(null)}>
             <X className="h-3.5 w-3.5" />
@@ -827,19 +922,19 @@ export default function App() {
       )}
 
       {/* ================================================================= */}
-      {/* BODY: Lighter Sidebar (#fff) vs Deeper Canvas (#e6eaf0)           */}
+      {/* BODY                                                              */}
       {/* ================================================================= */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <AnimatePresence initial={false}>
           {activeTabId === "__vault__" && sidebarOpen && (
             <motion.aside
               initial={{ width: 0, opacity: 0 }}
-              animate={{ width: 216, opacity: 1 }}
+              animate={{ width: 222, opacity: 1 }}
               exit={{ width: 0, opacity: 0 }}
               transition={{ type: "spring", stiffness: 420, damping: 38 }}
               className="flex shrink-0 flex-col overflow-hidden border-r border-[var(--t-border)] bg-[var(--t-sidebar)] shadow-[1px_0_0_var(--t-border)]"
             >
-              <div className="flex w-[216px] flex-1 flex-col p-2.5">
+              <div className="flex w-[222px] flex-1 flex-col p-3">
                 <div className="space-y-0.5">
                   {primaryNav.map((item) => {
                     const active = nav === item.id;
@@ -848,7 +943,7 @@ export default function App() {
                         key={item.id}
                         type="button"
                         onClick={() => switchSection(item.id)}
-                        className={`relative flex w-full items-center gap-3 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors ${
+                        className={`relative flex w-full items-center gap-3 rounded-lg px-3 py-2 text-[14px] font-semibold transition-colors ${
                           active
                             ? "text-[var(--t-text)]"
                             : "text-[var(--t-text-secondary)] hover:bg-[var(--t-hover)] hover:text-[var(--t-text)]"
@@ -877,7 +972,7 @@ export default function App() {
                         key={item.id}
                         type="button"
                         onClick={() => switchSection(item.id)}
-                        className={`relative flex w-full items-center gap-3 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors ${
+                        className={`relative flex w-full items-center gap-3 rounded-lg px-3 py-2 text-[14px] font-semibold transition-colors ${
                           active
                             ? "text-[var(--t-text)]"
                             : "text-[var(--t-text-secondary)] hover:bg-[var(--t-hover)] hover:text-[var(--t-text)]"
@@ -897,12 +992,12 @@ export default function App() {
                 </div>
 
                 <div className="mt-auto space-y-1 border-t border-[var(--t-border)] pt-3">
-                  <div className="flex items-center justify-between px-3 py-1.5 text-xs text-[var(--t-text-secondary)]">
-                    <span className="flex items-center gap-2 font-medium">
+                  <div className="flex items-center justify-between px-3 py-1.5 text-[13px] text-[var(--t-text-secondary)]">
+                    <span className="flex items-center gap-2 font-semibold">
                       {theme === "dark" ? (
-                        <Moon className="h-3.5 w-3.5" />
+                        <Moon className="h-4 w-4" />
                       ) : (
-                        <Sun className="h-3.5 w-3.5" />
+                        <Sun className="h-4 w-4" />
                       )}
                       {theme === "dark" ? "Dark UI" : "Light UI"}
                     </span>
@@ -917,25 +1012,25 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => switchSection("terms")}
-                    className={`flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-xs font-medium ${
+                    className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-[13px] font-semibold ${
                       nav === "terms"
                         ? "bg-[var(--t-active-pill)] text-[var(--t-text)]"
                         : "text-[var(--t-text-secondary)] hover:bg-[var(--t-hover)]"
                     }`}
                   >
-                    <ScrollText className="h-3.5 w-3.5" />
+                    <ScrollText className="h-4 w-4" />
                     <span>Terms</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => switchSection("settings")}
-                    className={`flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-xs font-medium ${
+                    className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-[13px] font-semibold ${
                       nav === "settings"
                         ? "bg-[var(--t-active-pill)] text-[var(--t-text)]"
                         : "text-[var(--t-text-secondary)] hover:bg-[var(--t-hover)]"
                     }`}
                   >
-                    <Settings className="h-3.5 w-3.5" />
+                    <Settings className="h-4 w-4" />
                     <span>Settings</span>
                   </button>
                 </div>
@@ -944,7 +1039,6 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        {/* Main Content */}
         <main className="relative min-w-0 flex-1 overflow-hidden">
           {tabs.map((tab) => {
             const isActive = activeTabId === tab.id;
@@ -959,8 +1053,14 @@ export default function App() {
                     active={isActive}
                     terminalThemeId={terminalThemeId}
                   />
+                ) : tab.kind === "sftp" ? (
+                  <SftpView
+                    hosts={hosts}
+                    initialRightHostId={tab.sftpInitialHostId}
+                  />
                 ) : tab.kind === "ssh" && tab.targetHost && tab.targetPort ? (
                   <SshView
+                    hostId={tab.hostId}
                     targetHost={tab.targetHost}
                     targetPort={tab.targetPort}
                     displayHostname={tab.displayHostname ?? tab.targetHost}
@@ -972,6 +1072,12 @@ export default function App() {
                     onCreateSnippet={async (input) => {
                       const created = await api.createSnippet(input);
                       setSnippets((prev) => [created, ...prev]);
+                    }}
+                    onOpenSftp={
+                      tab.hostId ? () => openSftpTab(tab.hostId) : () => openSftpTab()
+                    }
+                    onPasswordSaved={() => {
+                      void api.listHosts().then(setHosts).catch(() => {});
                     }}
                     onAuthenticated={(fp) => {
                       void api.listKnownHosts().then(setKnownHosts).catch(() => {});
@@ -1013,23 +1119,22 @@ export default function App() {
             <div className="h-full overflow-hidden">
               {nav === "hosts" && (
                 <div className="flex h-full flex-col">
-                  {/* Lighter Toolbar with Crisp Bottom Border */}
-                  <div className="border-b border-[var(--t-border)] bg-[var(--t-toolbar)] px-5 pt-3 pb-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+                  <div className="border-b border-[var(--t-border)] bg-[var(--t-toolbar)] px-5 pt-3 pb-3 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
                     <form
                       onSubmit={handleQuickConnect}
-                      className="flex h-[38px] items-center gap-2 rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] pr-1.5 pl-3.5 transition-colors focus-within:border-[var(--t-accent)]"
+                      className="flex h-[40px] items-center gap-2 rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] pr-1.5 pl-4 transition-colors focus-within:border-[var(--t-accent)]"
                     >
                       <input
                         value={quickConnect}
                         onChange={(e) => setQuickConnect(e.target.value)}
                         placeholder='Type "ssh user@hostname -p port" or "cf ssh.domain.com"...'
-                        className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--t-text)] outline-none placeholder:text-[var(--t-text-muted)]"
+                        className="min-w-0 flex-1 bg-transparent text-[13.5px] font-medium text-[var(--t-text)] outline-none placeholder:text-[var(--t-text-muted)]"
                       />
                       <MagneticButton
                         type="submit"
                         strength={0.2}
                         disabled={!quickConnect.trim()}
-                        className={`h-[26px] rounded-md px-3 text-xs font-semibold transition ${
+                        className={`h-[28px] rounded-md px-3.5 text-[13px] font-semibold transition ${
                           quickConnect.trim()
                             ? "bg-[var(--t-accent)] text-white hover:bg-[var(--t-accent-hover)]"
                             : "bg-[var(--t-control-bg)] text-[var(--t-text-muted)]"
@@ -1040,8 +1145,8 @@ export default function App() {
                     </form>
 
                     <div className="mt-2.5 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <div className="relative flex h-8 items-center rounded-lg border border-[var(--t-border)] bg-[var(--t-active-pill)]">
+                      <div className="flex items-center gap-2">
+                        <div className="relative flex h-[34px] items-center rounded-lg border border-[var(--t-border)] bg-[var(--t-active-pill)]">
                           <MagneticButton
                             strength={0.18}
                             onClick={() => {
@@ -1049,9 +1154,9 @@ export default function App() {
                               setPrefillAddress("");
                               setDrawerOpen(true);
                             }}
-                            className="flex h-full items-center gap-1.5 rounded-l-lg px-3 text-xs font-semibold text-[var(--t-text)] hover:bg-[var(--t-hover)]"
+                            className="flex h-full items-center gap-1.5 rounded-l-lg px-3.5 text-[13.5px] font-semibold text-[var(--t-text)] hover:bg-[var(--t-hover)]"
                           >
-                            <Plus className="h-3.5 w-3.5" />
+                            <Plus className="h-4 w-4" />
                             <span>New host</span>
                           </MagneticButton>
                           <span className="h-4 w-px bg-[var(--t-border-strong)]" />
@@ -1089,7 +1194,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => openLocalShell(defaultShell.label, defaultShell.command)}
-                            className="flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-[var(--t-text)] hover:bg-[var(--t-hover)]"
+                            className="flex h-[34px] items-center gap-2 rounded-lg px-3 text-[13.5px] font-semibold text-[var(--t-text)] hover:bg-[var(--t-hover)]"
                           >
                             <ShellIcon id={defaultShell.id} className="h-4 w-4" />
                             <span>Terminal</span>
@@ -1103,9 +1208,9 @@ export default function App() {
                             setPrefillAddress("COM3");
                             setDrawerOpen(true);
                           }}
-                          className="flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-[var(--t-text)] hover:bg-[var(--t-hover)]"
+                          className="flex h-[34px] items-center gap-2 rounded-lg px-3 text-[13.5px] font-semibold text-[var(--t-text)] hover:bg-[var(--t-hover)]"
                         >
-                          <Usb className="h-3.5 w-3.5" />
+                          <Usb className="h-4 w-4" />
                           <span>Serial</span>
                         </button>
                       </div>
@@ -1241,7 +1346,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Hosts Body (Deeper background contrasting crisp #fff cards) */}
                   <div className="flex-1 overflow-y-auto p-5">
                     <SkeletonHandoff
                       loading={sectionLoading}
@@ -1253,7 +1357,7 @@ export default function App() {
                           <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--t-border)] bg-[var(--t-surface)] shadow-xs">
                             <ProtocolIcon protocol="ssh" className="h-7 w-7" />
                           </div>
-                          <h2 className="mt-4 text-[18px] font-semibold text-[var(--t-text)]">
+                          <h2 className="mt-4 text-[19px] font-semibold text-[var(--t-text)]">
                             {hosts.length === 0 ? "Create host" : "No matching hosts"}
                           </h2>
                           {hosts.length === 0 && (
@@ -1265,7 +1369,7 @@ export default function App() {
                                 value={emptyAddress}
                                 onChange={(e) => setEmptyAddress(e.target.value)}
                                 placeholder="Type IP or Hostname"
-                                className="h-10 w-full rounded-lg border border-[var(--t-border-strong)] bg-[var(--t-surface)] px-3.5 text-[13px] text-[var(--t-text)] shadow-xs outline-none placeholder:text-[var(--t-text-muted)] focus:border-[var(--t-accent)]"
+                                className="h-10 w-full rounded-lg border border-[var(--t-border-strong)] bg-[var(--t-surface)] px-3.5 text-[14px] font-medium text-[var(--t-text)] shadow-xs outline-none placeholder:text-[var(--t-text-muted)] focus:border-[var(--t-accent)]"
                               />
                               <ProgressButton
                                 type="submit"
@@ -1273,7 +1377,7 @@ export default function App() {
                                 idleLabel="Continue"
                                 loadingLabel="Opening..."
                                 doneLabel="Ready"
-                                className="h-10 w-full rounded-lg bg-[var(--t-accent)] text-[13px] font-semibold text-white shadow-xs hover:bg-[var(--t-accent-hover)]"
+                                className="h-10 w-full rounded-lg bg-[var(--t-accent)] text-[14px] font-semibold text-white shadow-xs hover:bg-[var(--t-accent-hover)]"
                               />
                             </form>
                           )}
@@ -1289,16 +1393,21 @@ export default function App() {
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex items-center gap-2">
                                   <ProtocolIcon protocol={host.protocol} className="h-5 w-5" />
-                                  <span className="rounded border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-[var(--t-text)]">
+                                  <span className="rounded border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold uppercase text-[var(--t-text)]">
                                     {host.protocol}
                                   </span>
                                   {host.useCloudflared && (
                                     <span
                                       title="Cloudflared Tunnel"
-                                      className="inline-flex items-center gap-1 rounded border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--t-text-secondary)]"
+                                      className="inline-flex items-center gap-1 rounded border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--t-text-secondary)]"
                                     >
                                       <CloudflareIcon className="h-3 w-3" />
                                       CF
+                                    </span>
+                                  )}
+                                  {host.hasPassword && (
+                                    <span title="Password saved (DPAPI)">
+                                      <Lock className="h-3 w-3 text-[var(--t-accent)]" />
                                     </span>
                                   )}
                                 </div>
@@ -1327,10 +1436,10 @@ export default function App() {
                                   </HoldToConfirmButton>
                                 </div>
                               </div>
-                              <h3 className="mt-3 truncate text-sm font-semibold text-[var(--t-text)]">
+                              <h3 className="mt-3 truncate text-[15px] font-semibold text-[var(--t-text)]">
                                 {host.name}
                               </h3>
-                              <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--t-text-muted)]">
+                              <p className="mt-0.5 truncate font-mono text-[12px] text-[var(--t-text-muted)]">
                                 {host.username ? `${host.username}@` : ""}
                                 {host.hostname}
                                 {(!host.useCloudflared || !host.preroutedPort) && host.port
@@ -1342,20 +1451,32 @@ export default function App() {
                                   {host.tags.map((tag) => (
                                     <span
                                       key={tag}
-                                      className="rounded border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--t-text-secondary)]"
+                                      className="rounded border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--t-text-secondary)]"
                                     >
                                       #{tag}
                                     </span>
                                   ))}
                                 </div>
                               )}
-                              <MagneticButton
-                                strength={0.18}
-                                onClick={() => void openHostTab(host)}
-                                className="mt-3.5 w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-surface-elevated)] py-1.5 text-xs font-semibold text-[var(--t-text)] hover:border-[var(--t-accent)] hover:bg-[var(--t-accent-soft)] hover:text-[var(--t-accent)]"
-                              >
-                                Connect
-                              </MagneticButton>
+                              <div className="mt-3.5 flex gap-1.5">
+                                <MagneticButton
+                                  strength={0.18}
+                                  onClick={() => void openHostTab(host)}
+                                  className="flex-1 rounded-lg border border-[var(--t-border)] bg-[var(--t-surface-elevated)] py-1.5 text-[12.5px] font-semibold text-[var(--t-text)] hover:border-[var(--t-accent)] hover:bg-[var(--t-accent-soft)] hover:text-[var(--t-accent)]"
+                                >
+                                  Connect
+                                </MagneticButton>
+                                {(host.protocol === "ssh" || host.protocol === "sftp") && (
+                                  <button
+                                    type="button"
+                                    title="Open in SFTP split browser"
+                                    onClick={() => openSftpTab(host.id)}
+                                    className="rounded-lg border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-2.5 py-1.5 text-[12px] font-semibold text-[var(--t-text-secondary)] hover:border-[var(--t-accent)] hover:text-[var(--t-accent)]"
+                                  >
+                                    SFTP
+                                  </button>
+                                )}
+                              </div>
                             </VelocityTiltCard>
                           ))}
                         </div>
@@ -1365,33 +1486,42 @@ export default function App() {
                             <div
                               key={host.id}
                               onDoubleClick={() => void openHostTab(host)}
-                              className={`flex items-center justify-between gap-3 px-4 py-2.5 text-xs hover:bg-[var(--t-hover)]/70 ${
+                              className={`flex items-center justify-between gap-3 px-4 py-2.5 text-[13px] hover:bg-[var(--t-hover)]/70 ${
                                 idx > 0 ? "border-t border-[var(--t-border)]" : ""
                               }`}
                             >
                               <div className="flex min-w-0 items-center gap-3">
                                 <ProtocolIcon protocol={host.protocol} className="h-4 w-4 shrink-0" />
-                                <span className="rounded border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-[var(--t-text)]">
+                                <span className="rounded border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold uppercase text-[var(--t-text)]">
                                   {host.protocol}
                                 </span>
                                 {host.useCloudflared && <CloudflareIcon className="h-3.5 w-3.5 shrink-0" />}
                                 <span className="truncate font-semibold text-[var(--t-text)]">
                                   {host.name}
                                 </span>
-                                <span className="truncate font-mono text-[11px] text-[var(--t-text-muted)]">
+                                <span className="truncate font-mono text-[12px] text-[var(--t-text-muted)]">
                                   {host.username ? `${host.username}@` : ""}
                                   {host.hostname}
                                 </span>
                               </div>
-                              <div className="flex items-center gap-1">
+                              <div className="flex items-center gap-1.5">
                                 <LiquidHeart
                                   active={host.favorite}
                                   onToggle={() => void handleToggleFavorite(host)}
                                 />
+                                {(host.protocol === "ssh" || host.protocol === "sftp") && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openSftpTab(host.id)}
+                                    className="rounded-md border border-[var(--t-border)] px-2.5 py-1 text-xs font-semibold text-[var(--t-text-secondary)] hover:border-[var(--t-accent)] hover:text-[var(--t-accent)]"
+                                  >
+                                    SFTP
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => void openHostTab(host)}
-                                  className="rounded-md bg-[var(--t-accent)] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[var(--t-accent-hover)]"
+                                  className="rounded-md bg-[var(--t-accent)] px-3 py-1 text-xs font-semibold text-white hover:bg-[var(--t-accent-hover)]"
                                 >
                                   Connect
                                 </button>
@@ -1521,12 +1651,59 @@ export default function App() {
               {nav === "settings" && (
                 <div className="h-full overflow-y-auto p-6">
                   <div className="mx-auto max-w-3xl space-y-5">
-                    <h1 className="text-lg font-semibold text-[var(--t-text)]">
-                      Settings
+                    <h1 className="text-[19px] font-semibold text-[var(--t-text)]">
+                      Settings &amp; Updates
                     </h1>
 
-                    {/* App UI Theme */}
-                    <div className="flex items-center justify-between rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] px-5 py-4 text-xs shadow-xs">
+                    {/* App Updates Panel */}
+                    <div className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-5 shadow-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <div className="text-[14px] font-semibold text-[var(--t-text)]">
+                            Application Updates ({appInfo?.isMsix ? "Microsoft Store MSIX" : "GitHub Releases"})
+                          </div>
+                          <div className="mt-0.5 text-xs text-[var(--t-text-muted)]">
+                            {updateMessage ??
+                              `Installed v${appInfo?.version ?? "0.1.0"} • Config & vault preserved in %APPDATA%\\KnitBox`}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {!appInfo?.isMsix && (
+                            <button
+                              type="button"
+                              disabled={updateChecking || updateInstalling}
+                              onClick={() => void runUpdateCheck(false)}
+                              className="flex items-center gap-1.5 rounded-lg border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-3.5 py-2 text-xs font-semibold text-[var(--t-text)] hover:bg-[var(--t-hover)] disabled:opacity-50"
+                            >
+                              <RefreshCw className={`h-3.5 w-3.5 ${updateChecking ? "animate-spin" : ""}`} />
+                              <span>Check for Updates</span>
+                            </button>
+                          )}
+
+                          {availableUpdate && (
+                            <ProgressButton
+                              status={updateInstalling ? "loading" : "idle"}
+                              idleLabel={`Install v${availableUpdate.version}`}
+                              loadingLabel={updatePct !== null ? `${updatePct}%` : "Downloading..."}
+                              onClick={() => void installAvailableUpdate()}
+                              className="rounded-lg bg-[var(--t-accent)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--t-accent-hover)]"
+                            />
+                          )}
+                        </div>
+                      </div>
+
+                      {updatePct !== null && (
+                        <div className="mt-3 h-2 overflow-hidden rounded-full bg-[var(--t-input-bg)]">
+                          <div
+                            className="h-full bg-[var(--t-accent)] transition-all duration-150"
+                            style={{ width: `${updatePct}%` }}
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] px-5 py-4 text-[13px] shadow-xs">
                       <span className="font-semibold text-[var(--t-text)]">
                         Workspace Theme
                       </span>
@@ -1542,13 +1719,12 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Always-Dark Terminal Theme Picker */}
                     <div className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-5 shadow-xs">
                       <div className="mb-3 flex items-center justify-between">
-                        <h2 className="text-xs font-semibold text-[var(--t-text)]">
+                        <h2 className="text-[13.5px] font-semibold text-[var(--t-text)]">
                           Terminal Color Theme (Always Dark)
                         </h2>
-                        <span className="font-mono text-[11px] text-[var(--t-text-muted)]">
+                        <span className="font-mono text-xs text-[var(--t-text-muted)]">
                           {getTerminalTheme(terminalThemeId).name}
                         </span>
                       </div>
@@ -1592,7 +1768,7 @@ export default function App() {
                               <div className="mt-2 text-xs font-semibold text-[var(--t-text)]">
                                 {preset.name}
                               </div>
-                              <div className="text-[10px] text-[var(--t-text-muted)]">
+                              <div className="text-[10.5px] text-[var(--t-text-muted)]">
                                 {preset.source}
                               </div>
                             </button>
@@ -1601,8 +1777,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* System & Persistence Info */}
-                    <div className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-5 text-xs shadow-xs">
+                    <div className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-5 text-[12.5px] shadow-xs">
                       <dl className="space-y-3">
                         <div className="flex justify-between gap-4">
                           <dt className="text-[var(--t-text-muted)]">Version</dt>
@@ -1633,7 +1808,7 @@ export default function App() {
                         <div className="flex justify-between gap-4">
                           <dt className="text-[var(--t-text-muted)]">Database</dt>
                           <dd className="truncate font-mono text-[var(--t-text-secondary)]">
-                            {appInfo?.dbPath ?? "..."} (Schema v3)
+                            {appInfo?.dbPath ?? "..."} (Schema v{appInfo?.schemaVersion ?? 4})
                           </dd>
                         </div>
                         <div className="flex justify-between gap-4">
@@ -1687,7 +1862,7 @@ function MenuItem({
     <button
       type="button"
       onClick={onClick}
-      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--t-text)] hover:bg-[var(--t-hover)]"
+      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] font-medium text-[var(--t-text)] hover:bg-[var(--t-hover)]"
     >
       {icon && <span className="text-[var(--t-text-secondary)]">{icon}</span>}
       <span className="truncate">{label}</span>

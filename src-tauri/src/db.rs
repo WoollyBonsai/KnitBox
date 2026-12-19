@@ -11,8 +11,9 @@ use crate::models::{
     ConnectionLog, CreateHostInput, CreateKeychainInput, CreatePortForwardInput,
     CreateSnippetInput, HostEntry, HostGroup, KeychainItem, KnownHost, PortForward, Snippet,
 };
+use crate::vault;
 
-const CURRENT_SCHEMA_VERSION: i32 = 3;
+pub const CURRENT_SCHEMA_VERSION: i32 = 4;
 
 pub struct Database {
     conn: Mutex<Connection>,
@@ -53,6 +54,9 @@ impl Database {
         }
         if current_version < 3 {
             apply_v3_schema(&conn).map_err(|e| format!("Failed to apply schema v3: {e}"))?;
+        }
+        if current_version < 4 {
+            apply_v4_schema(&conn).map_err(|e| format!("Failed to apply schema v4: {e}"))?;
         }
 
         Ok(Self {
@@ -101,8 +105,8 @@ impl Database {
         let mut stmt = conn
             .prepare(
                 "SELECT id, name, protocol, hostname, port, username, group_id, tags,
-                        use_cloudflared, prerouted_port, notes, favorite, last_connected_at,
-                        created_at, updated_at
+                        use_cloudflared, prerouted_port, encrypted_password, notes, favorite,
+                        last_connected_at, created_at, updated_at
                  FROM hosts
                  ORDER BY favorite DESC, updated_at DESC",
             )
@@ -113,7 +117,8 @@ impl Database {
                 let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
                 let cf_int: i64 = row.get(8)?;
                 let pre_int: i64 = row.get(9)?;
-                let fav_int: i64 = row.get(11)?;
+                let enc_pw: String = row.get(10)?;
+                let fav_int: i64 = row.get(12)?;
                 Ok(HostEntry {
                     id: row.get(0)?,
                     name: row.get(1)?,
@@ -125,11 +130,12 @@ impl Database {
                     tags,
                     use_cloudflared: cf_int != 0,
                     prerouted_port: pre_int != 0,
-                    notes: row.get(10)?,
+                    has_password: !enc_pw.is_empty(),
+                    notes: row.get(11)?,
                     favorite: fav_int != 0,
-                    last_connected_at: row.get(12)?,
-                    created_at: row.get(13)?,
-                    updated_at: row.get(14)?,
+                    last_connected_at: row.get(13)?,
+                    created_at: row.get(14)?,
+                    updated_at: row.get(15)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -137,6 +143,11 @@ impl Database {
     }
 
     pub fn create_host(&self, input: CreateHostInput) -> Result<HostEntry, String> {
+        let encrypted_pw = match input.password.as_deref() {
+            Some(pw) if !pw.is_empty() => vault::encrypt_secret(pw)?,
+            _ => String::new(),
+        };
+
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let now = Utc::now().to_rfc3339();
         let entry = HostEntry {
@@ -150,6 +161,7 @@ impl Database {
             tags: input.tags,
             use_cloudflared: input.use_cloudflared,
             prerouted_port: input.prerouted_port,
+            has_password: !encrypted_pw.is_empty(),
             notes: input.notes,
             favorite: input.favorite,
             last_connected_at: None,
@@ -160,8 +172,9 @@ impl Database {
         conn.execute(
             "INSERT INTO hosts (
                 id, name, protocol, hostname, port, username, group_id, tags,
-                use_cloudflared, prerouted_port, notes, favorite, last_connected_at, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                use_cloudflared, prerouted_port, encrypted_password, notes, favorite,
+                last_connected_at, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![
                 entry.id,
                 entry.name,
@@ -173,6 +186,7 @@ impl Database {
                 tags_json,
                 if entry.use_cloudflared { 1 } else { 0 },
                 if entry.prerouted_port { 1 } else { 0 },
+                encrypted_pw,
                 entry.notes,
                 if entry.favorite { 1 } else { 0 },
                 entry.last_connected_at,
@@ -188,8 +202,46 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let now = Utc::now().to_rfc3339();
         let tags_json = serde_json::to_string(&input.tags).unwrap_or_else(|_| "[]".to_string());
-        let affected = conn
-            .execute(
+
+        let next_enc_pw: Option<String> = if input.clear_password.unwrap_or(false) {
+            Some(String::new())
+        } else if let Some(pw) = input.password.as_deref() {
+            if pw.is_empty() {
+                None
+            } else {
+                Some(vault::encrypt_secret(pw)?)
+            }
+        } else {
+            None
+        };
+
+        let affected = if let Some(enc) = next_enc_pw {
+            conn.execute(
+                "UPDATE hosts
+                 SET name = ?1, protocol = ?2, hostname = ?3, port = ?4, username = ?5,
+                     group_id = ?6, tags = ?7, use_cloudflared = ?8, prerouted_port = ?9,
+                     encrypted_password = ?10, notes = ?11, favorite = ?12, updated_at = ?13
+                 WHERE id = ?14",
+                params![
+                    input.name.trim(),
+                    input.protocol.to_lowercase(),
+                    input.hostname.trim(),
+                    input.port,
+                    input.username.trim(),
+                    input.group_id,
+                    tags_json,
+                    if input.use_cloudflared { 1 } else { 0 },
+                    if input.prerouted_port { 1 } else { 0 },
+                    enc,
+                    input.notes,
+                    if input.favorite { 1 } else { 0 },
+                    now,
+                    id,
+                ],
+            )
+            .map_err(|e| e.to_string())?
+        } else {
+            conn.execute(
                 "UPDATE hosts
                  SET name = ?1, protocol = ?2, hostname = ?3, port = ?4, username = ?5,
                      group_id = ?6, tags = ?7, use_cloudflared = ?8, prerouted_port = ?9,
@@ -211,7 +263,9 @@ impl Database {
                     id,
                 ],
             )
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?
+        };
+
         if affected == 0 {
             return Err("Host not found".to_string());
         }
@@ -220,6 +274,36 @@ impl Database {
             .into_iter()
             .find(|h| h.id == id)
             .ok_or_else(|| "Host not found after update".to_string())
+    }
+
+    pub fn set_host_password(&self, id: &str, password: &str) -> Result<(), String> {
+        let enc = if password.is_empty() {
+            String::new()
+        } else {
+            vault::encrypt_secret(password)?
+        };
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE hosts SET encrypted_password = ?1, updated_at = ?2 WHERE id = ?3",
+            params![enc, Utc::now().to_rfc3339(), id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn get_host_password(&self, id: &str) -> Result<Option<String>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let enc: Result<String, _> = conn.query_row(
+            "SELECT encrypted_password FROM hosts WHERE id = ?1",
+            params![id],
+            |row| row.get(0),
+        );
+        match enc {
+            Ok(val) if !val.is_empty() => Ok(Some(vault::decrypt_secret(&val)?)),
+            Ok(_) => Ok(None),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
     }
 
     pub fn delete_host(&self, id: String) -> Result<(), String> {
@@ -679,6 +763,17 @@ fn apply_v3_schema(conn: &Connection) -> SqlResult<()> {
         ALTER TABLE hosts ADD COLUMN use_cloudflared INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE hosts ADD COLUMN prerouted_port INTEGER NOT NULL DEFAULT 1;
         PRAGMA user_version = 3;
+        COMMIT;
+        ",
+    )
+}
+
+fn apply_v4_schema(conn: &Connection) -> SqlResult<()> {
+    conn.execute_batch(
+        "
+        BEGIN;
+        ALTER TABLE hosts ADD COLUMN encrypted_password TEXT NOT NULL DEFAULT '';
+        PRAGMA user_version = 4;
         COMMIT;
         ",
     )

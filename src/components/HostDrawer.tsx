@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { X } from "lucide-react";
+import { Lock, X } from "lucide-react";
 import {
   DEFAULT_PORTS,
   type CreateHostInput,
@@ -44,6 +44,8 @@ export function HostDrawer({
   const [hostname, setHostname] = useState("");
   const [port, setPort] = useState<number>(22);
   const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [clearPassword, setClearPassword] = useState(false);
   const [groupId, setGroupId] = useState("");
   const [useCloudflared, setUseCloudflared] = useState(false);
   const [preroutedPort, setPreroutedPort] = useState(true);
@@ -60,6 +62,8 @@ export function HostDrawer({
     setHostname(initial?.hostname ?? prefillAddress);
     setPort(initial?.port ?? 22);
     setUsername(initial?.username ?? "");
+    setPassword("");
+    setClearPassword(false);
     setGroupId(initial?.groupId ?? "");
     setUseCloudflared(initial?.useCloudflared ?? false);
     setPreroutedPort(initial?.preroutedPort ?? true);
@@ -99,6 +103,8 @@ export function HostDrawer({
           groupId: groupId || null,
           useCloudflared,
           preroutedPort,
+          password: password || undefined,
+          clearPassword,
           tags,
           notes,
           favorite,
@@ -106,7 +112,7 @@ export function HostDrawer({
         initial?.id,
       );
       setSaveState("done");
-      window.setTimeout(onClose, 320);
+      window.setTimeout(onClose, 280);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setSaveState("idle");
@@ -130,10 +136,10 @@ export function HostDrawer({
             animate={{ x: 0 }}
             exit={{ x: "100%" }}
             transition={{ type: "spring", stiffness: 420, damping: 36, mass: 0.9 }}
-            className="fixed inset-y-0 right-0 z-50 flex w-[390px] max-w-[92vw] flex-col border-l border-[var(--t-border)] bg-[var(--t-surface)] pt-[44px] shadow-2xl"
+            className="fixed inset-y-0 right-0 z-50 flex w-[400px] max-w-[92vw] flex-col border-l border-[var(--t-border)] bg-[var(--t-surface)] pt-[44px] shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-[var(--t-border)] px-5 py-3.5">
-              <h2 className="text-sm font-semibold text-[var(--t-text)]">
+              <h2 className="text-[15px] font-semibold text-[var(--t-text)]">
                 {initial ? "Edit Host" : "New Host"}
               </h2>
               <button
@@ -146,14 +152,13 @@ export function HostDrawer({
             </div>
 
             <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
-              <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
+              <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 text-[13px]">
                 {error && (
-                  <div className="rounded-lg border border-[var(--t-danger)]/40 bg-[var(--t-danger)]/10 px-3 py-2 text-[var(--t-danger)]">
+                  <div className="rounded-lg border border-[var(--t-danger)]/40 bg-[var(--t-danger)]/10 px-3 py-2 text-xs text-[var(--t-danger)]">
                     {error}
                   </div>
                 )}
 
-                {/* Inline Cloudflared Tunnel Toggle */}
                 <div className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface-elevated)] p-3.5">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2.5">
@@ -171,7 +176,7 @@ export function HostDrawer({
                   </div>
 
                   {useCloudflared && (
-                    <label className="mt-3 flex cursor-pointer items-center gap-2 border-t border-[var(--t-border)] pt-2.5 text-[11px] text-[var(--t-text-secondary)]">
+                    <label className="mt-3 flex cursor-pointer items-center gap-2 border-t border-[var(--t-border)] pt-2.5 text-xs text-[var(--t-text-secondary)]">
                       <input
                         type="checkbox"
                         checked={!preroutedPort}
@@ -184,7 +189,7 @@ export function HostDrawer({
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block font-medium text-[var(--t-text-secondary)]">
+                  <label className="mb-1.5 block text-xs font-semibold text-[var(--t-text-secondary)]">
                     {useCloudflared ? "Cloudflared Hostname" : "IP or Hostname"}
                   </label>
                   <input
@@ -194,39 +199,39 @@ export function HostDrawer({
                     placeholder={
                       useCloudflared ? "ssh.yourdomain.com" : "192.168.1.10 or host.local"
                     }
-                    className="w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 font-mono text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
+                    className="w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 font-mono text-[13px] text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
                   />
                 </div>
 
                 <div className={`grid gap-2.5 ${showPortField ? "grid-cols-3" : "grid-cols-1"}`}>
                   <div className={showPortField ? "col-span-2" : ""}>
-                    <label className="mb-1.5 block font-medium text-[var(--t-text-secondary)]">
+                    <label className="mb-1.5 block text-xs font-semibold text-[var(--t-text-secondary)]">
                       Label
                     </label>
                     <input
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       placeholder="prod-eu-1"
-                      className="w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
+                      className="w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 text-[13px] text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
                     />
                   </div>
                   {showPortField && (
                     <div>
-                      <label className="mb-1.5 block font-medium text-[var(--t-text-secondary)]">
+                      <label className="mb-1.5 block text-xs font-semibold text-[var(--t-text-secondary)]">
                         Port
                       </label>
                       <input
                         type="number"
                         value={port}
                         onChange={(e) => setPort(Number(e.target.value))}
-                        className="w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-2.5 py-2 font-mono text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
+                        className="w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-2.5 py-2 font-mono text-[13px] text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
                       />
                     </div>
                   )}
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block font-medium text-[var(--t-text-secondary)]">
+                  <label className="mb-1.5 block text-xs font-semibold text-[var(--t-text-secondary)]">
                     Protocol
                   </label>
                   <div className="grid grid-cols-4 gap-1.5">
@@ -240,7 +245,7 @@ export function HostDrawer({
                             setProtocol(p.id);
                             setPort(DEFAULT_PORTS[p.id]);
                           }}
-                          className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
+                          className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs font-semibold transition ${
                             active
                               ? "border-[var(--t-accent)] bg-[var(--t-accent-soft)] text-[var(--t-accent)]"
                               : "border-[var(--t-border)] bg-[var(--t-surface-elevated)] text-[var(--t-text-secondary)] hover:bg-[var(--t-hover)]"
@@ -256,24 +261,24 @@ export function HostDrawer({
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="mb-1.5 block font-medium text-[var(--t-text-secondary)]">
+                    <label className="mb-1.5 block text-xs font-semibold text-[var(--t-text-secondary)]">
                       Username
                     </label>
                     <input
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
                       placeholder="root / ubuntu"
-                      className="w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
+                      className="w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 text-[13px] text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
                     />
                   </div>
                   <div>
-                    <label className="mb-1.5 block font-medium text-[var(--t-text-secondary)]">
+                    <label className="mb-1.5 block text-xs font-semibold text-[var(--t-text-secondary)]">
                       Group
                     </label>
                     <select
                       value={groupId}
                       onChange={(e) => setGroupId(e.target.value)}
-                      className="w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-2.5 py-2 text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
+                      className="w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-2.5 py-2 text-[13px] text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
                     >
                       <option value="">No group</option>
                       {groups.map((g) => (
@@ -285,32 +290,68 @@ export function HostDrawer({
                   </div>
                 </div>
 
+                {/* Encrypted Saved Password */}
                 <div>
-                  <label className="mb-1.5 block font-medium text-[var(--t-text-secondary)]">
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="flex items-center gap-1.5 text-xs font-semibold text-[var(--t-text-secondary)]">
+                      <Lock className="h-3.5 w-3.5" />
+                      Password (DPAPI Encrypted)
+                    </label>
+                    {initial?.hasPassword && !clearPassword && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClearPassword(true);
+                          setPassword("");
+                        }}
+                        className="text-[11px] font-semibold text-[var(--t-danger)] hover:underline"
+                      >
+                        Clear saved
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="password"
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (e.target.value) setClearPassword(false);
+                    }}
+                    placeholder={
+                      initial?.hasPassword && !clearPassword
+                        ? "•••••••• (saved — type to replace)"
+                        : "Optional — saved encrypted locally"
+                    }
+                    className="w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 text-[13px] text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[var(--t-text-secondary)]">
                     Tags
                   </label>
                   <input
                     value={tagsRaw}
                     onChange={(e) => setTagsRaw(e.target.value)}
                     placeholder="prod, homelab, linux"
-                    className="w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
+                    className="w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 text-[13px] text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
                   />
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block font-medium text-[var(--t-text-secondary)]">
+                  <label className="mb-1.5 block text-xs font-semibold text-[var(--t-text-secondary)]">
                     Notes
                   </label>
                   <textarea
                     rows={2}
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
-                    className="w-full resize-none rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
+                    className="w-full resize-none rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 text-[13px] text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
                   />
                 </div>
 
                 <div className="flex items-center justify-between rounded-xl border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-3.5 py-2.5">
-                  <span className="font-medium text-[var(--t-text)]">Favorite</span>
+                  <span className="font-semibold text-[var(--t-text)]">Favorite</span>
                   <SquashToggle
                     checked={favorite}
                     onChange={setFavorite}
@@ -324,7 +365,7 @@ export function HostDrawer({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="rounded-lg border border-[var(--t-border)] px-3.5 py-2 text-xs font-medium text-[var(--t-text-secondary)] hover:bg-[var(--t-hover)]"
+                  className="rounded-lg border border-[var(--t-border)] px-4 py-2 text-[13px] font-semibold text-[var(--t-text-secondary)] hover:bg-[var(--t-hover)]"
                 >
                   Cancel
                 </button>
@@ -334,7 +375,7 @@ export function HostDrawer({
                   idleLabel={initial ? "Save changes" : "Save host"}
                   loadingLabel="Saving..."
                   doneLabel="Saved"
-                  className="flex-1 rounded-lg bg-[var(--t-accent)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--t-accent-hover)]"
+                  className="flex-1 rounded-lg bg-[var(--t-accent)] px-4 py-2 text-[13px] font-semibold text-white hover:bg-[var(--t-accent-hover)]"
                 />
               </div>
             </form>

@@ -11,7 +11,9 @@ import type {
   HostGroup,
   KeychainItem,
   KnownHost,
+  LocalDirListing,
   PortForward,
+  SftpConnectResult,
   Snippet,
   SshConnectResult,
   TunnelSessionInfo,
@@ -27,6 +29,8 @@ export const api = {
     invoke<HostEntry>("create_host", { input }),
   updateHost: (id: string, input: CreateHostInput) =>
     invoke<HostEntry>("update_host", { id, input }),
+  saveHostPassword: (id: string, password: string) =>
+    invoke<void>("save_host_password", { id, password }),
   deleteHost: (id: string) => invoke<void>("delete_host", { id }),
   startCloudflaredTunnel: (
     sessionKey: string,
@@ -43,6 +47,7 @@ export const api = {
   stopCloudflaredTunnel: (sessionKey: string) =>
     invoke<void>("stop_cloudflared_tunnel", { sessionKey }),
   connectSsh: (params: {
+    hostId?: string;
     host: string;
     port: number;
     displayHostname: string;
@@ -58,6 +63,46 @@ export const api = {
   resizeSsh: (sessionId: string, cols: number, rows: number) =>
     invoke<void>("resize_ssh", { sessionId, cols, rows }),
   closeSsh: (sessionId: string) => invoke<void>("close_ssh", { sessionId }),
+  localListDir: (path?: string) =>
+    invoke<LocalDirListing>("local_list_dir", { path }),
+  localMkdir: (path: string) => invoke<void>("local_mkdir", { path }),
+  localDelete: (path: string, isDir: boolean) =>
+    invoke<void>("local_delete", { path, isDir }),
+  sftpConnect: (params: {
+    hostId?: string;
+    host: string;
+    port: number;
+    username: string;
+    password?: string;
+    privateKeyPath?: string;
+    passphrase?: string;
+  }) => invoke<SftpConnectResult>("sftp_connect", params),
+  sftpListDir: (sessionId: string, path: string) =>
+    invoke<LocalDirListing>("sftp_list_dir", { sessionId, path }),
+  sftpMkdir: (sessionId: string, path: string) =>
+    invoke<void>("sftp_mkdir", { sessionId, path }),
+  sftpDelete: (sessionId: string, path: string, isDir: boolean) =>
+    invoke<void>("sftp_delete", { sessionId, path, isDir }),
+  sftpUpload: (params: {
+    sessionId: string;
+    localPath: string;
+    remotePath: string;
+    transferId: string;
+  }) => invoke<void>("sftp_upload", params),
+  sftpDownload: (params: {
+    sessionId: string;
+    remotePath: string;
+    localPath: string;
+    transferId: string;
+  }) => invoke<void>("sftp_download", params),
+  sftpTransferBetween: (params: {
+    srcSessionId: string;
+    srcPath: string;
+    dstSessionId: string;
+    dstPath: string;
+    transferId: string;
+  }) => invoke<void>("sftp_transfer_between", params),
+  sftpClose: (sessionId: string) => invoke<void>("sftp_close", { sessionId }),
   listLocalSshKeys: () => invoke<string[]>("list_local_ssh_keys"),
   listKeychain: () => invoke<KeychainItem[]>("list_keychain"),
   createKeychainItem: (input: CreateKeychainInput) =>

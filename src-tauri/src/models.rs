@@ -22,6 +22,7 @@ pub struct HostEntry {
     pub tags: Vec<String>,
     pub use_cloudflared: bool,
     pub prerouted_port: bool,
+    pub has_password: bool,
     pub notes: String,
     pub favorite: bool,
     pub last_connected_at: Option<String>,
@@ -41,6 +42,8 @@ pub struct CreateHostInput {
     pub tags: Vec<String>,
     pub use_cloudflared: bool,
     pub prerouted_port: bool,
+    pub password: Option<String>,
+    pub clear_password: Option<bool>,
     pub notes: String,
     pub favorite: bool,
 }
@@ -166,6 +169,8 @@ pub struct AppInfo {
     pub version: String,
     pub data_dir: String,
     pub db_path: String,
+    pub schema_version: i32,
+    pub is_msix: bool,
     pub os: String,
     pub arch: String,
     pub available_shells: Vec<ShellOption>,
@@ -177,4 +182,29 @@ pub struct ShellOption {
     pub id: String,
     pub label: String,
     pub command: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FsEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified: Option<i64>,
+    pub permissions: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalDirListing {
+    pub cwd: String,
+    pub entries: Vec<FsEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SftpConnectResult {
+    pub session_id: String,
+    pub cwd: String,
 }

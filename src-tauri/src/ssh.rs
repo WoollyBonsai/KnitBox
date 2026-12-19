@@ -38,8 +38,8 @@ enum SshCommand {
     Close,
 }
 
-struct SshClientHandler {
-    host_key_info: Arc<Mutex<Option<(String, String)>>>,
+pub struct SshClientHandler {
+    pub host_key_info: Arc<Mutex<Option<(String, String)>>>,
 }
 
 impl client::Handler for SshClientHandler {
@@ -59,8 +59,161 @@ impl client::Handler for SshClientHandler {
     }
 }
 
+/// Shared SSH connection + authentication cascade used by both interactive SSH and SFTP.
+pub async fn establish_authenticated_session(
+    host: &str,
+    port: u16,
+    username: &str,
+    password: Option<&str>,
+    private_key_path: Option<&str>,
+    passphrase: Option<&str>,
+) -> Result<(client::Handle<SshClientHandler>, String, String), String> {
+    let user = username.trim().to_string();
+    if user.is_empty() {
+        return Err("AUTH_REQUIRED: Username is required".to_string());
+    }
+
+    let config = Arc::new(client::Config {
+        inactivity_timeout: Some(Duration::from_secs(3600)),
+        keepalive_interval: Some(Duration::from_secs(25)),
+        keepalive_max: 4,
+        ..Default::default()
+    });
+
+    let host_key_info = Arc::new(Mutex::new(None));
+    let handler = SshClientHandler {
+        host_key_info: Arc::clone(&host_key_info),
+    };
+
+    let mut session = tokio::time::timeout(
+        Duration::from_secs(15),
+        client::connect(config, (host, port), handler),
+    )
+    .await
+    .map_err(|_| format!("Connection timed out connecting to {host}:{port}"))?
+    .map_err(|e| format!("Failed to connect to {host}:{port}: {e}"))?;
+
+    let mut authed = false;
+
+    if let Some(key_path) = private_key_path.map(str::trim).filter(|s| !s.is_empty()) {
+        let pass = passphrase.filter(|s| !s.is_empty());
+        let key_pair = load_secret_key(key_path, pass)
+            .map_err(|e| format!("Failed to load private key '{key_path}': {e}"))?;
+        let rsa_hash = session
+            .best_supported_rsa_hash()
+            .await
+            .map_err(|e| format!("SSH key negotiation error: {e}"))?
+            .flatten();
+        let res = session
+            .authenticate_publickey(
+                user.clone(),
+                PrivateKeyWithHashAlg::new(Arc::new(key_pair), rsa_hash),
+            )
+            .await
+            .map_err(|e| format!("Public key auth failed: {e}"))?;
+        if res.success() {
+            authed = true;
+        }
+    }
+
+    if !authed {
+        if let Some(pw) = password.filter(|s| !s.is_empty()) {
+            let res = session
+                .authenticate_password(user.clone(), pw.to_string())
+                .await
+                .map_err(|e| format!("Password auth error: {e}"))?;
+            if matches!(res, AuthResult::Success) {
+                authed = true;
+            } else if let Ok(mut kb) = session
+                .authenticate_keyboard_interactive_start(user.clone(), None::<String>)
+                .await
+            {
+                for _ in 0..4 {
+                    match kb {
+                        KeyboardInteractiveAuthResponse::Success => {
+                            authed = true;
+                            break;
+                        }
+                        KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
+                            let answers: Vec<String> =
+                                prompts.iter().map(|_| pw.to_string()).collect();
+                            match session
+                                .authenticate_keyboard_interactive_respond(answers)
+                                .await
+                            {
+                                Ok(next) => kb = next,
+                                Err(_) => break,
+                            }
+                        }
+                        KeyboardInteractiveAuthResponse::Failure { .. } => break,
+                    }
+                }
+            }
+            if !authed {
+                return Err("AUTH_REQUIRED: Authentication rejected (check username/password)".to_string());
+            }
+        }
+    }
+
+    if !authed
+        && password.unwrap_or("").is_empty()
+        && private_key_path.unwrap_or("").is_empty()
+    {
+        if let Some(home) = dirs::home_dir() {
+            let ssh_dir = home.join(".ssh");
+            for name in ["id_ed25519", "id_ecdsa", "id_rsa"] {
+                let candidate: PathBuf = ssh_dir.join(name);
+                if !candidate.exists() {
+                    continue;
+                }
+                if let Ok(key_pair) = load_secret_key(&candidate, None) {
+                    let rsa_hash = session
+                        .best_supported_rsa_hash()
+                        .await
+                        .ok()
+                        .flatten()
+                        .flatten();
+                    if let Ok(res) = session
+                        .authenticate_publickey(
+                            user.clone(),
+                            PrivateKeyWithHashAlg::new(Arc::new(key_pair), rsa_hash),
+                        )
+                        .await
+                    {
+                        if res.success() {
+                            authed = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !authed
+        && password.unwrap_or("").is_empty()
+        && private_key_path.unwrap_or("").is_empty()
+    {
+        if let Ok(AuthResult::Success) = session.authenticate_none(user).await {
+            authed = true;
+        }
+    }
+
+    if !authed {
+        return Err("AUTH_REQUIRED: Enter password or select an SSH private key".to_string());
+    }
+
+    let (key_type, fingerprint) = host_key_info
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .unwrap_or_else(|| ("unknown".to_string(), String::new()));
+
+    Ok((session, key_type, fingerprint))
+}
+
 pub struct SshManager {
-    runtime: tokio::runtime::Runtime,
+    pub runtime: tokio::runtime::Runtime,
     sessions: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<SshCommand>>>>,
 }
 
@@ -129,142 +282,15 @@ impl SshManager {
         cols: u16,
         rows: u16,
     ) -> Result<SshConnectResult, String> {
-        let user = username.trim().to_string();
-        if user.is_empty() {
-            return Err("AUTH_REQUIRED: Username is required for SSH".to_string());
-        }
-
-        let config = Arc::new(client::Config {
-            inactivity_timeout: Some(Duration::from_secs(3600)),
-            keepalive_interval: Some(Duration::from_secs(25)),
-            keepalive_max: 4,
-            ..Default::default()
-        });
-
-        let host_key_info = Arc::new(Mutex::new(None));
-        let handler = SshClientHandler {
-            host_key_info: Arc::clone(&host_key_info),
-        };
-
-        let target = (host.as_str(), port);
-        let mut session = tokio::time::timeout(
-            Duration::from_secs(15),
-            client::connect(config, target, handler),
+        let (session, key_type, fingerprint) = establish_authenticated_session(
+            &host,
+            port,
+            &username,
+            password.as_deref(),
+            private_key_path.as_deref(),
+            passphrase.as_deref(),
         )
-        .await
-        .map_err(|_| format!("Connection timed out connecting to {host}:{port}"))?
-        .map_err(|e| format!("Failed to connect to {host}:{port}: {e}"))?;
-
-        let mut authed = false;
-
-        // 1. Explicit private key path if supplied
-        if let Some(key_path) = private_key_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            let pass = passphrase.as_deref().filter(|s| !s.is_empty());
-            let key_pair = load_secret_key(key_path, pass)
-                .map_err(|e| format!("Failed to load private key '{key_path}': {e}"))?;
-            let rsa_hash = session
-                .best_supported_rsa_hash()
-                .await
-                .map_err(|e| format!("SSH key negotiation error: {e}"))?
-                .flatten();
-            let res = session
-                .authenticate_publickey(
-                    user.clone(),
-                    PrivateKeyWithHashAlg::new(Arc::new(key_pair), rsa_hash),
-                )
-                .await
-                .map_err(|e| format!("Public key auth failed: {e}"))?;
-            if res.success() {
-                authed = true;
-            }
-        }
-
-        // 2. Password + Keyboard-Interactive fallback if supplied
-        if !authed {
-            if let Some(pw) = password.as_deref().filter(|s| !s.is_empty()) {
-                let res = session
-                    .authenticate_password(user.clone(), pw.to_string())
-                    .await
-                    .map_err(|e| format!("Password auth error: {e}"))?;
-                if matches!(res, AuthResult::Success) {
-                    authed = true;
-                } else {
-                    // Many Linux/BSD servers disable `password` and use `keyboard-interactive`
-                    if let Ok(mut kb) = session
-                        .authenticate_keyboard_interactive_start(user.clone(), None::<String>)
-                        .await
-                    {
-                        for _ in 0..4 {
-                            match kb {
-                                KeyboardInteractiveAuthResponse::Success => {
-                                    authed = true;
-                                    break;
-                                }
-                                KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
-                                    let answers: Vec<String> =
-                                        prompts.iter().map(|_| pw.to_string()).collect();
-                                    match session
-                                        .authenticate_keyboard_interactive_respond(answers)
-                                        .await
-                                    {
-                                        Ok(next) => kb = next,
-                                        Err(_) => break,
-                                    }
-                                }
-                                KeyboardInteractiveAuthResponse::Failure { .. } => break,
-                            }
-                        }
-                    }
-                }
-                if !authed {
-                    return Err("AUTH_REQUIRED: Authentication rejected (check username/password)".to_string());
-                }
-            }
-        }
-
-        // 3. Auto-try unencrypted default keys in ~/.ssh/ when no explicit creds provided
-        if !authed && password.as_deref().unwrap_or("").is_empty() && private_key_path.as_deref().unwrap_or("").is_empty() {
-            if let Some(home) = dirs::home_dir() {
-                let ssh_dir = home.join(".ssh");
-                for name in ["id_ed25519", "id_ecdsa", "id_rsa"] {
-                    let candidate: PathBuf = ssh_dir.join(name);
-                    if !candidate.exists() {
-                        continue;
-                    }
-                    if let Ok(key_pair) = load_secret_key(&candidate, None) {
-                        let rsa_hash = session
-                            .best_supported_rsa_hash()
-                            .await
-                            .ok()
-                            .flatten()
-                            .flatten();
-                        if let Ok(res) = session
-                            .authenticate_publickey(
-                                user.clone(),
-                                PrivateKeyWithHashAlg::new(Arc::new(key_pair), rsa_hash),
-                            )
-                            .await
-                        {
-                            if res.success() {
-                                authed = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 4. Last-ditch "none" auth (for keyless local/container setups)
-        if !authed && password.as_deref().unwrap_or("").is_empty() && private_key_path.as_deref().unwrap_or("").is_empty() {
-            if let Ok(AuthResult::Success) = session.authenticate_none(user.clone()).await {
-                authed = true;
-            }
-        }
-
-        if !authed {
-            return Err("AUTH_REQUIRED: Enter password or select an SSH private key".to_string());
-        }
+        .await?;
 
         let channel = session
             .channel_open_session()
@@ -351,12 +377,6 @@ impl SshManager {
                 .await;
             let _ = app.emit("ssh-exit", SshExitPayload { session_id: sid });
         });
-
-        let (key_type, fingerprint) = host_key_info
-            .lock()
-            .ok()
-            .and_then(|g| g.clone())
-            .unwrap_or_else(|| ("unknown".to_string(), "".to_string()));
 
         Ok(SshConnectResult {
             session_id,
