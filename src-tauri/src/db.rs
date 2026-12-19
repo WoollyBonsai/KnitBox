@@ -632,6 +632,13 @@ impl Database {
         .map_err(|e| e.to_string())?;
         Ok(())
     }
+
+    pub fn checkpoint_wal(&self) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .map_err(|e| format!("Failed to checkpoint SQLite WAL: {e}"))?;
+        Ok(())
+    }
 }
 
 fn backup_database(data_dir: &Path, db_path: &Path, old_version: i32) -> Result<(), String> {

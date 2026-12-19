@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { check as checkUpdater, type Update } from "@tauri-apps/plugin-updater";
-import { relaunch } from "@tauri-apps/plugin-process";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRightLeft,
@@ -41,6 +40,7 @@ import { SftpView } from "./components/SftpView";
 import { SshView } from "./components/SshView";
 import { TerminalView } from "./components/TerminalView";
 import { TermsView } from "./components/TermsView";
+import { UpdateModal } from "./components/UpdateModal";
 import {
   KeychainView,
   KnownHostsView,
@@ -162,9 +162,8 @@ export default function App() {
   // Updater state
   const [updateChecking, setUpdateChecking] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
-  const [updateInstalling, setUpdateInstalling] = useState(false);
-  const [updatePct, setUpdatePct] = useState<number | null>(null);
 
   const [quickConnect, setQuickConnect] = useState("");
   const [emptyAddress, setEmptyAddress] = useState("");
@@ -237,6 +236,7 @@ export default function App() {
       if (update) {
         setAvailableUpdate(update);
         setUpdateMessage(`Update v${update.version} available`);
+        setUpdateModalOpen(true);
       } else {
         setAvailableUpdate(null);
         if (!silent) setUpdateMessage("You are on the latest version.");
@@ -250,30 +250,6 @@ export default function App() {
       setUpdateChecking(false);
     }
   }, [appInfo?.isMsix]);
-
-  const installAvailableUpdate = async () => {
-    if (!availableUpdate || updateInstalling) return;
-    setUpdateInstalling(true);
-    setUpdatePct(0);
-    let total = 0;
-    let downloaded = 0;
-    try {
-      await availableUpdate.downloadAndInstall((event) => {
-        if (event.event === "Started") {
-          total = event.data.contentLength ?? 0;
-        } else if (event.event === "Progress") {
-          downloaded += event.data.chunkLength;
-          if (total > 0) setUpdatePct(Math.min(100, Math.round((downloaded / total) * 100)));
-        } else if (event.event === "Finished") {
-          setUpdatePct(100);
-        }
-      });
-      await relaunch();
-    } catch (err) {
-      setUpdateMessage(err instanceof Error ? err.message : String(err));
-      setUpdateInstalling(false);
-    }
-  };
 
   const logEvent = useCallback(
     async (
@@ -329,6 +305,7 @@ export default function App() {
               if (u) {
                 setAvailableUpdate(u);
                 setUpdateMessage(`Update v${u.version} available`);
+                setUpdateModalOpen(true);
               }
             })
             .catch(() => {});
@@ -857,11 +834,11 @@ export default function App() {
         {availableUpdate && (
           <button
             type="button"
-            onClick={() => switchSection("settings")}
+            onClick={() => setUpdateModalOpen(true)}
             className="kb-no-drag mr-2 flex items-center gap-1.5 rounded-lg bg-[#1085ee] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#2693ff]"
           >
             <Download className="h-3.5 w-3.5" />
-            <span>v{availableUpdate.version}</span>
+            <span>Update v{availableUpdate.version}</span>
           </button>
         )}
 
@@ -1672,7 +1649,7 @@ export default function App() {
                           {!appInfo?.isMsix && (
                             <button
                               type="button"
-                              disabled={updateChecking || updateInstalling}
+                              disabled={updateChecking}
                               onClick={() => void runUpdateCheck(false)}
                               className="flex items-center gap-1.5 rounded-lg border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-3.5 py-2 text-xs font-semibold text-[var(--t-text)] hover:bg-[var(--t-hover)] disabled:opacity-50"
                             >
@@ -1682,25 +1659,16 @@ export default function App() {
                           )}
 
                           {availableUpdate && (
-                            <ProgressButton
-                              status={updateInstalling ? "loading" : "idle"}
-                              idleLabel={`Install v${availableUpdate.version}`}
-                              loadingLabel={updatePct !== null ? `${updatePct}%` : "Downloading..."}
-                              onClick={() => void installAvailableUpdate()}
+                            <button
+                              type="button"
+                              onClick={() => setUpdateModalOpen(true)}
                               className="rounded-lg bg-[var(--t-accent)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--t-accent-hover)]"
-                            />
+                            >
+                              Review &amp; Install v{availableUpdate.version}
+                            </button>
                           )}
                         </div>
                       </div>
-
-                      {updatePct !== null && (
-                        <div className="mt-3 h-2 overflow-hidden rounded-full bg-[var(--t-input-bg)]">
-                          <div
-                            className="h-full bg-[var(--t-accent)] transition-all duration-150"
-                            style={{ width: `${updatePct}%` }}
-                          />
-                        </div>
-                      )}
                     </div>
 
                     <div className="flex items-center justify-between rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] px-5 py-4 text-[13px] shadow-xs">
@@ -1845,6 +1813,13 @@ export default function App() {
           asModal
         />
       )}
+
+      <UpdateModal
+        open={updateModalOpen}
+        update={availableUpdate}
+        onClose={() => setUpdateModalOpen(false)}
+        onUpdateDismissed={() => setUpdateModalOpen(false)}
+      />
     </div>
   );
 }
