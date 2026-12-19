@@ -22,6 +22,7 @@ struct SshOutputPayload {
 #[serde(rename_all = "camelCase")]
 struct SshExitPayload {
     session_id: String,
+    clean_exit: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -75,8 +76,8 @@ pub async fn establish_authenticated_session(
 
     let config = Arc::new(client::Config {
         inactivity_timeout: Some(Duration::from_secs(3600)),
-        keepalive_interval: Some(Duration::from_secs(25)),
-        keepalive_max: 4,
+        keepalive_interval: Some(Duration::from_secs(10)),
+        keepalive_max: 3,
         ..Default::default()
     });
 
@@ -326,6 +327,7 @@ impl SshManager {
         let sid = session_id.clone();
         let sessions_ref = Arc::clone(&sessions);
         tokio::spawn(async move {
+            let mut clean_exit = false;
             loop {
                 tokio::select! {
                     Some(cmd) = cmd_rx.recv() => {
@@ -339,6 +341,7 @@ impl SshManager {
                                 let _ = write_half.window_change(cols, rows, 0, 0).await;
                             }
                             SshCommand::Close => {
+                                clean_exit = true;
                                 let _ = write_half.eof().await;
                                 break;
                             }
@@ -360,10 +363,11 @@ impl SshManager {
                                     data: text,
                                 });
                             }
-                            Some(ChannelMsg::Eof)
-                            | Some(ChannelMsg::Close)
-                            | Some(ChannelMsg::ExitStatus { .. })
-                            | None => break,
+                            Some(ChannelMsg::ExitStatus { .. }) => {
+                                clean_exit = true;
+                                break;
+                            }
+                            Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => break,
                             _ => {}
                         }
                     }
@@ -375,7 +379,10 @@ impl SshManager {
             let _ = session
                 .disconnect(Disconnect::ByApplication, "", "en")
                 .await;
-            let _ = app.emit("ssh-exit", SshExitPayload { session_id: sid });
+            let _ = app.emit("ssh-exit", SshExitPayload {
+                session_id: sid,
+                clean_exit,
+            });
         });
 
         Ok(SshConnectResult {

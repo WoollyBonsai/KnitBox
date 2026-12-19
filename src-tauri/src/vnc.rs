@@ -2,9 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use base64::{engine::general_purpose::STANDARD as B64, Engine};
-use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -13,46 +11,58 @@ use vnc::{
     X11Event,
 };
 
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase", tag = "kind")]
-pub enum VncFramePayload {
-    Resolution {
-        session_id: String,
-        width: u16,
-        height: u16,
-    },
-    RawRect {
-        session_id: String,
-        x: u16,
-        y: u16,
-        width: u16,
-        height: u16,
-        rgba_b64: String,
-    },
-    JpegRect {
-        session_id: String,
-        x: u16,
-        y: u16,
-        width: u16,
-        height: u16,
-        jpeg_b64: String,
-    },
-    CopyRect {
-        session_id: String,
-        dst_x: u16,
-        dst_y: u16,
-        src_x: u16,
-        src_y: u16,
-        width: u16,
-        height: u16,
-    },
-    Error {
-        session_id: String,
-        message: String,
-    },
-    Closed {
-        session_id: String,
-    },
+const FRAME_RESOLUTION: u8 = 1;
+const FRAME_RAW_RECT: u8 = 2;
+const FRAME_JPEG_RECT: u8 = 3;
+const FRAME_COPY_RECT: u8 = 4;
+const FRAME_ERROR: u8 = 5;
+const FRAME_CLOSED: u8 = 6;
+
+#[inline]
+fn encode_resolution(width: u16, height: u16) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(6);
+    buf.push(FRAME_RESOLUTION);
+    buf.push(0);
+    buf.extend_from_slice(&width.to_le_bytes());
+    buf.extend_from_slice(&height.to_le_bytes());
+    buf
+}
+
+#[inline]
+fn encode_rect_bytes(kind: u8, x: u16, y: u16, width: u16, height: u16, data: &[u8]) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(10 + data.len());
+    buf.push(kind);
+    buf.push(0);
+    buf.extend_from_slice(&x.to_le_bytes());
+    buf.extend_from_slice(&y.to_le_bytes());
+    buf.extend_from_slice(&width.to_le_bytes());
+    buf.extend_from_slice(&height.to_le_bytes());
+    buf.extend_from_slice(data);
+    buf
+}
+
+#[inline]
+fn encode_copy_rect(dst_x: u16, dst_y: u16, src_x: u16, src_y: u16, width: u16, height: u16) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(14);
+    buf.push(FRAME_COPY_RECT);
+    buf.push(0);
+    buf.extend_from_slice(&dst_x.to_le_bytes());
+    buf.extend_from_slice(&dst_y.to_le_bytes());
+    buf.extend_from_slice(&src_x.to_le_bytes());
+    buf.extend_from_slice(&src_y.to_le_bytes());
+    buf.extend_from_slice(&width.to_le_bytes());
+    buf.extend_from_slice(&height.to_le_bytes());
+    buf
+}
+
+#[inline]
+fn encode_error(message: &str) -> Vec<u8> {
+    let bytes = message.as_bytes();
+    let mut buf = Vec::with_capacity(2 + bytes.len());
+    buf.push(FRAME_ERROR);
+    buf.push(0);
+    buf.extend_from_slice(bytes);
+    buf
 }
 
 enum VncCmd {
@@ -72,7 +82,7 @@ impl VncManager {
     #[allow(clippy::too_many_arguments)]
     pub async fn connect(
         &self,
-        app: AppHandle,
+        on_frame: Channel<InvokeResponseBody>,
         runtime: &tokio::runtime::Runtime,
         host: String,
         port: u16,
@@ -83,7 +93,7 @@ impl VncManager {
         let sessions = Arc::clone(&self.sessions);
 
         runtime.spawn(async move {
-            let res = Self::connect_inner(app, sessions, host, port, username, password).await;
+            let res = Self::connect_inner(on_frame, sessions, host, port, username, password).await;
             let _ = tx.send(res);
         });
 
@@ -92,7 +102,7 @@ impl VncManager {
     }
 
     async fn connect_inner(
-        app: AppHandle,
+        on_frame: Channel<InvokeResponseBody>,
         sessions: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<VncCmd>>>>,
         host: String,
         port: u16,
@@ -106,6 +116,8 @@ impl VncManager {
         .await
         .map_err(|_| format!("VNC connection timed out to {host}:{port}"))?
         .map_err(|e| format!("Failed to connect to {host}:{port}: {e}"))?;
+
+        let _ = stream.set_nodelay(true);
 
         let pw_for_auth = password.clone().unwrap_or_default();
         let mut connector = VncConnector::new(stream)
@@ -162,7 +174,9 @@ impl VncManager {
         let sid = session_id.clone();
         let sessions_ref = Arc::clone(&sessions);
         tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(Duration::from_millis(33));
+            let mut ticker = tokio::time::interval(Duration::from_millis(16));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
             loop {
                 tokio::select! {
                     _ = ticker.tick() => {
@@ -196,57 +210,55 @@ impl VncManager {
                             Ok(Some(event)) => {
                                 match event {
                                     VncEvent::SetResolution(screen) => {
-                                        let _ = app.emit("vnc-event", VncFramePayload::Resolution {
-                                            session_id: sid.clone(),
-                                            width: screen.width,
-                                            height: screen.height,
-                                        });
+                                        let _ = on_frame.send(InvokeResponseBody::Raw(
+                                            encode_resolution(screen.width, screen.height),
+                                        ));
                                     }
                                     VncEvent::DesktopUpdate(update) => {
                                         if let Some(layout) = update.layout {
-                                            let _ = app.emit("vnc-event", VncFramePayload::Resolution {
-                                                session_id: sid.clone(),
-                                                width: layout.width,
-                                                height: layout.height,
-                                            });
+                                            let _ = on_frame.send(InvokeResponseBody::Raw(
+                                                encode_resolution(layout.width, layout.height),
+                                            ));
                                         }
                                     }
                                     VncEvent::RawImage(rect, data) => {
-                                        let _ = app.emit("vnc-event", VncFramePayload::RawRect {
-                                            session_id: sid.clone(),
-                                            x: rect.x,
-                                            y: rect.y,
-                                            width: rect.width,
-                                            height: rect.height,
-                                            rgba_b64: B64.encode(&data),
-                                        });
+                                        let _ = on_frame.send(InvokeResponseBody::Raw(
+                                            encode_rect_bytes(
+                                                FRAME_RAW_RECT,
+                                                rect.x,
+                                                rect.y,
+                                                rect.width,
+                                                rect.height,
+                                                &data,
+                                            ),
+                                        ));
                                     }
                                     VncEvent::JpegImage(rect, data) => {
-                                        let _ = app.emit("vnc-event", VncFramePayload::JpegRect {
-                                            session_id: sid.clone(),
-                                            x: rect.x,
-                                            y: rect.y,
-                                            width: rect.width,
-                                            height: rect.height,
-                                            jpeg_b64: B64.encode(&data),
-                                        });
+                                        let _ = on_frame.send(InvokeResponseBody::Raw(
+                                            encode_rect_bytes(
+                                                FRAME_JPEG_RECT,
+                                                rect.x,
+                                                rect.y,
+                                                rect.width,
+                                                rect.height,
+                                                &data,
+                                            ),
+                                        ));
                                     }
                                     VncEvent::Copy(dst, src) => {
-                                        let _ = app.emit("vnc-event", VncFramePayload::CopyRect {
-                                            session_id: sid.clone(),
-                                            dst_x: dst.x,
-                                            dst_y: dst.y,
-                                            src_x: src.x,
-                                            src_y: src.y,
-                                            width: dst.width,
-                                            height: dst.height,
-                                        });
+                                        let _ = on_frame.send(InvokeResponseBody::Raw(
+                                            encode_copy_rect(
+                                                dst.x,
+                                                dst.y,
+                                                src.x,
+                                                src.y,
+                                                dst.width,
+                                                dst.height,
+                                            ),
+                                        ));
                                     }
                                     VncEvent::Error(msg) => {
-                                        let _ = app.emit("vnc-event", VncFramePayload::Error {
-                                            session_id: sid.clone(),
-                                            message: msg,
-                                        });
+                                        let _ = on_frame.send(InvokeResponseBody::Raw(encode_error(&msg)));
                                         break;
                                     }
                                     _ => {}
@@ -254,10 +266,9 @@ impl VncManager {
                             }
                             Ok(None) => {}
                             Err(e) => {
-                                let _ = app.emit("vnc-event", VncFramePayload::Error {
-                                    session_id: sid.clone(),
-                                    message: e.to_string(),
-                                });
+                                let _ = on_frame.send(InvokeResponseBody::Raw(
+                                    encode_error(&e.to_string()),
+                                ));
                                 break;
                             }
                         }
@@ -268,7 +279,7 @@ impl VncManager {
                 map.remove(&sid);
             }
             let _ = client.close().await;
-            let _ = app.emit("vnc-event", VncFramePayload::Closed { session_id: sid });
+            let _ = on_frame.send(InvokeResponseBody::Raw(vec![FRAME_CLOSED, 0]));
         });
 
         Ok(session_id)
@@ -303,10 +314,18 @@ impl VncManager {
     }
 
     pub fn close(&self, session_id: &str) {
-        if let Ok(mut map) = self.sessions.lock() {
-            if let Some(tx) = map.remove(session_id) {
-                let _ = tx.send(VncCmd::Close);
-            }
+        if let Ok(Some(tx)) = sessions_remove_helper(&self.sessions, session_id) {
+            let _ = tx.send(VncCmd::Close);
         }
     }
+}
+
+fn sessions_remove_helper(
+    sessions: &Arc<Mutex<HashMap<String, mpsc::UnboundedSender<VncCmd>>>>,
+    session_id: &str,
+) -> Result<Option<mpsc::UnboundedSender<VncCmd>>, ()> {
+    sessions
+        .lock()
+        .map(|mut m| m.remove(session_id))
+        .map_err(|_| ())
 }

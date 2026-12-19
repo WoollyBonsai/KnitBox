@@ -6,7 +6,7 @@ export interface TermsClause {
 
 export const TERMS_VERSION = "1.0-prod-friday";
 
-export const TERMS_TITLE = "KnitBox End-User License & Survival Agreement";
+export const TERMS_TITLE = "KnitBox - Remote Client End-User License & Survival Agreement";
 export const TERMS_SUBTITLE =
   "Legally styled, spiritually GPL-3.0, and battle-tested against 4:59 PM Friday deploys.";
 

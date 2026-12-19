@@ -420,7 +420,8 @@ export function OriginMenu({
       if (e.key === "Escape") onClose();
     };
     const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
+      const container = ref.current?.parentElement;
+      if (container && !container.contains(e.target as Node)) {
         onClose();
       }
     };
@@ -441,10 +442,10 @@ export function OriginMenu({
       {open && (
         <motion.div
           ref={ref}
-          initial={{ opacity: 0, scale: 0.86, y: side === "bottom" ? -4 : 4 }}
+          initial={{ opacity: 0, scale: 0.94, y: side === "bottom" ? -3 : 3 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.9, y: side === "bottom" ? -3 : 3 }}
-          transition={SPRING_SNAPPY}
+          exit={{ opacity: 0, scale: 0.96, y: side === "bottom" ? -2 : 2 }}
+          transition={{ duration: 0.09, ease: "easeOut" }}
           style={{ transformOrigin: origin }}
           className={`absolute z-50 ${posCls} min-w-[188px] rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-1.5 shadow-xl shadow-black/20 ${className}`}
         >

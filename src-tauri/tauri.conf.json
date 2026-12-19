@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "KnitBox",
-  "version": "0.1.2",
+  "productName": "KnitBox - Remote Client",
+  "version": "1.0.0",
   "identifier": "io.github.woollybonsai.knitbox",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "KnitBox",
+        "title": "KnitBox - Remote Client",
         "width": 1340,
         "height": 840,
         "minWidth": 960,
@@ -21,11 +21,12 @@
         "decorations": false,
         "transparent": false,
         "backgroundColor": "#282b3d",
-        "center": true
+        "center": true,
+        "additionalBrowserArgs": "--ignore-gpu-blocklist --enable-gpu-rasterization --enable-zero-copy --force-high-performance-gpu --enable-hardware-overlays --use-angle=d3d11"
       }
     ],
     "security": {
-      "csp": "default-src 'self' tauri: asset:; style-src 'self' 'unsafe-inline'; img-src 'self' data: asset: https:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://github.com https://objects.githubusercontent.com"
+      "csp": "default-src 'self' tauri: asset:; style-src 'self' 'unsafe-inline'; img-src 'self' data: asset: https:; font-src 'self' data:; frame-src http: https:; connect-src 'self' ipc: http://ipc.localhost https://github.com https://objects.githubusercontent.com"
     }
   },
   "bundle": {

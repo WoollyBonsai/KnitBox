@@ -1,25 +1,36 @@
 mod cloudflare;
 mod db;
+mod ftp;
+mod input_grab;
 mod models;
 mod pty;
+mod rdp;
+mod serial;
 mod sftp;
 mod ssh;
+mod telnet;
 mod vault;
 mod vnc;
 
 use std::collections::HashMap;
-use tauri::{AppHandle, Manager, State};
+use tauri::{
+    ipc::{Channel, InvokeResponseBody},
+    AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder,
+};
 
 use cloudflare::TunnelManager;
 use db::{Database, CURRENT_SCHEMA_VERSION};
+use ftp::{FtpConnectResult, FtpManager};
 use models::{
     AppInfo, CloudflareStatus, ConnectionLog, CreateHostInput, CreateKeychainInput,
-    CreatePortForwardInput, CreateSnippetInput, HostEntry, HostGroup, KeychainItem, KnownHost,
-    LocalDirListing, PortForward, SftpConnectResult, Snippet, TunnelSessionInfo,
+    CreatePortForwardInput, CreateSnippetInput, FsEntry, HostEntry, HostGroup, KeychainItem,
+    KnownHost, LocalDirListing, PortForward, SftpConnectResult, Snippet, TunnelSessionInfo,
 };
 use pty::PtyManager;
+use serial::{SerialManager, SerialPortInfoItem};
 use sftp::SftpManager;
 use ssh::{SshConnectResult, SshManager};
+use telnet::TelnetManager;
 use vnc::VncManager;
 
 struct AppState {
@@ -28,6 +39,9 @@ struct AppState {
     ssh: SshManager,
     sftp: SftpManager,
     vnc: VncManager,
+    ftp: FtpManager,
+    telnet: TelnetManager,
+    serial: SerialManager,
     tunnels: TunnelManager,
 }
 
@@ -483,14 +497,17 @@ fn toggle_warp(connect: bool) -> Result<CloudflareStatus, String> {
 }
 
 #[tauri::command]
-fn spawn_local_pty(
+async fn spawn_local_pty(
     app: AppHandle,
-    state: State<AppState>,
+    state: State<'_, AppState>,
     shell_command: String,
     cols: u16,
     rows: u16,
 ) -> Result<String, String> {
-    state.pty.spawn(app, shell_command, cols, rows)
+    let pty = state.pty.clone();
+    tokio::task::spawn_blocking(move || pty.spawn(app, shell_command, cols, rows))
+        .await
+        .map_err(|e| format!("Failed to join PTY spawn task: {e}"))?
 }
 
 #[tauri::command]
@@ -516,7 +533,6 @@ fn close_pty(state: State<AppState>, session_id: String) -> Result<(), String> {
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn connect_vnc(
-    app: AppHandle,
     state: State<'_, AppState>,
     host_id: Option<String>,
     tunnel_session_key: Option<String>,
@@ -524,6 +540,7 @@ async fn connect_vnc(
     port: u16,
     username: Option<String>,
     password: Option<String>,
+    on_frame: Channel<InvokeResponseBody>,
 ) -> Result<String, String> {
     let resolved_pw = match password.as_deref() {
         Some(p) if !p.is_empty() => Some(p.to_string()),
@@ -535,7 +552,7 @@ async fn connect_vnc(
 
     state
         .vnc
-        .connect(app, &state.ssh.runtime, host, port, username, resolved_pw)
+        .connect(on_frame, &state.ssh.runtime, host, port, username, resolved_pw)
         .await
         .map_err(|err| {
             if let Some(ref key) = tunnel_session_key {
@@ -586,7 +603,207 @@ fn vnc_clipboard(state: State<AppState>, session_id: String, text: String) -> Re
 
 #[tauri::command]
 fn close_vnc(state: State<AppState>, session_id: String) {
+    input_grab::release_vnc_input_lock();
     state.vnc.close(&session_id);
+}
+
+#[tauri::command]
+fn set_vnc_input_lock(app: AppHandle, locked: bool) {
+    input_grab::set_vnc_input_lock(&app, locked);
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn launch_rdp_session(
+    state: State<AppState>,
+    host_id: Option<String>,
+    host: String,
+    port: u16,
+    username: Option<String>,
+    password: Option<String>,
+    width: Option<u16>,
+    height: Option<u16>,
+    fullscreen: bool,
+    admin: bool,
+    multimon: bool,
+) -> Result<String, String> {
+    let resolved_pw = match password.as_deref() {
+        Some(p) if !p.is_empty() => Some(p.to_string()),
+        _ => match host_id.as_deref() {
+            Some(id) => state.db.get_host_password(id)?,
+            None => None,
+        },
+    };
+    rdp::launch_rdp(
+        &host,
+        port,
+        username.as_deref(),
+        resolved_pw.as_deref(),
+        width,
+        height,
+        fullscreen,
+        admin,
+        multimon,
+    )
+}
+
+#[tauri::command]
+async fn telnet_connect(
+    state: State<'_, AppState>,
+    host: String,
+    port: u16,
+    on_data: Channel<InvokeResponseBody>,
+) -> Result<String, String> {
+    state
+        .telnet
+        .connect(&state.ssh.runtime, host, port, on_data)
+        .await
+}
+
+#[tauri::command]
+fn telnet_write(state: State<AppState>, session_id: String, data: String) -> Result<(), String> {
+    state.telnet.write(&session_id, &data)
+}
+
+#[tauri::command]
+fn telnet_close(state: State<AppState>, session_id: String) {
+    state.telnet.close(&session_id);
+}
+
+#[tauri::command]
+fn list_serial_ports() -> Result<Vec<SerialPortInfoItem>, String> {
+    serial::list_ports()
+}
+
+#[tauri::command]
+fn serial_connect(
+    state: State<AppState>,
+    port_name: String,
+    baud_rate: u32,
+    on_data: Channel<InvokeResponseBody>,
+) -> Result<String, String> {
+    state.serial.connect(port_name, baud_rate, on_data)
+}
+
+#[tauri::command]
+fn serial_write(state: State<AppState>, session_id: String, data: String) -> Result<(), String> {
+    state.serial.write(&session_id, &data)
+}
+
+#[tauri::command]
+fn serial_close(state: State<AppState>, session_id: String) {
+    state.serial.close(&session_id);
+}
+
+#[tauri::command]
+async fn ftp_connect(
+    state: State<'_, AppState>,
+    host_id: Option<String>,
+    host: String,
+    port: u16,
+    username: Option<String>,
+    password: Option<String>,
+) -> Result<FtpConnectResult, String> {
+    let resolved_pw = match password.as_deref() {
+        Some(p) if !p.is_empty() => Some(p.to_string()),
+        _ => match host_id.as_deref() {
+            Some(id) => state.db.get_host_password(id)?,
+            None => None,
+        },
+    };
+    state
+        .ftp
+        .connect(&state.ssh.runtime, host, port, username, resolved_pw)
+        .await
+}
+
+#[tauri::command]
+async fn ftp_list_dir(
+    state: State<'_, AppState>,
+    session_id: String,
+    path: String,
+) -> Result<(String, Vec<FsEntry>), String> {
+    state
+        .ftp
+        .list_dir(&state.ssh.runtime, session_id, path)
+        .await
+}
+
+#[tauri::command]
+async fn ftp_mkdir(
+    state: State<'_, AppState>,
+    session_id: String,
+    path: String,
+) -> Result<(), String> {
+    state.ftp.mkdir(&state.ssh.runtime, session_id, path).await
+}
+
+#[tauri::command]
+async fn ftp_delete(
+    state: State<'_, AppState>,
+    session_id: String,
+    path: String,
+    is_dir: bool,
+) -> Result<(), String> {
+    state
+        .ftp
+        .delete(&state.ssh.runtime, session_id, path, is_dir)
+        .await
+}
+
+#[tauri::command]
+async fn ftp_download(
+    state: State<'_, AppState>,
+    session_id: String,
+    remote_path: String,
+    local_path: String,
+) -> Result<u64, String> {
+    state
+        .ftp
+        .download(&state.ssh.runtime, session_id, remote_path, local_path)
+        .await
+}
+
+#[tauri::command]
+async fn ftp_upload(
+    state: State<'_, AppState>,
+    session_id: String,
+    local_path: String,
+    remote_path: String,
+) -> Result<u64, String> {
+    state
+        .ftp
+        .upload(&state.ssh.runtime, session_id, local_path, remote_path)
+        .await
+}
+
+#[tauri::command]
+fn ftp_close(state: State<AppState>, session_id: String) {
+    state.ftp.close(&session_id);
+}
+
+#[tauri::command]
+async fn open_browser_window(
+    app: AppHandle,
+    url: String,
+    title: Option<String>,
+) -> Result<(), String> {
+    let normalized = if url.starts_with("http://") || url.starts_with("https://") {
+        url
+    } else {
+        format!("https://{url}")
+    };
+    let parsed: tauri::Url = normalized
+        .parse()
+        .map_err(|e| format!("Invalid URL '{normalized}': {e}"))?;
+    let label = format!("browser-{}", uuid::Uuid::new_v4().simple());
+    WebviewWindowBuilder::new(&app, label, WebviewUrl::External(parsed))
+        .title(title.unwrap_or_else(|| "KnitBox Browser".to_string()))
+        .inner_size(1240.0, 820.0)
+        .center()
+        .build()
+        .map_err(|e| format!("Failed to launch integrated browser: {e}"))?;
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -608,6 +825,9 @@ pub fn run() {
                 ssh: SshManager::default(),
                 sftp: SftpManager::default(),
                 vnc: VncManager::default(),
+                ftp: FtpManager::default(),
+                telnet: TelnetManager::default(),
+                serial: SerialManager::default(),
                 tunnels: TunnelManager::default(),
             });
             Ok(())
@@ -668,14 +888,41 @@ pub fn run() {
             vnc_refresh,
             vnc_clipboard,
             close_vnc,
+            set_vnc_input_lock,
+            launch_rdp_session,
+            telnet_connect,
+            telnet_write,
+            telnet_close,
+            list_serial_ports,
+            serial_connect,
+            serial_write,
+            serial_close,
+            ftp_connect,
+            ftp_list_dir,
+            ftp_mkdir,
+            ftp_delete,
+            ftp_download,
+            ftp_upload,
+            ftp_close,
+            open_browser_window,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building KnitBox")
+        .expect("error while building KnitBox - Remote Client")
         .run(|app_handle, event| {
-            if let tauri::RunEvent::Exit = event {
-                if let Some(state) = app_handle.try_state::<AppState>() {
-                    state.tunnels.stop_all();
+            match event {
+                tauri::RunEvent::WindowEvent {
+                    event: tauri::WindowEvent::Focused(false),
+                    ..
+                } => {
+                    input_grab::release_vnc_input_lock();
                 }
+                tauri::RunEvent::Exit => {
+                    input_grab::release_vnc_input_lock();
+                    if let Some(state) = app_handle.try_state::<AppState>() {
+                        state.tunnels.stop_all();
+                    }
+                }
+                _ => {}
             }
         });
 }

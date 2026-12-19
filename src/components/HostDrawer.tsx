@@ -15,6 +15,7 @@ interface HostDrawerProps {
   open: boolean;
   initial?: HostEntry | null;
   prefillAddress?: string;
+  prefillProtocol?: Protocol;
   groups: HostGroup[];
   onClose: () => void;
   onSave: (input: CreateHostInput, existingId?: string) => Promise<void>;
@@ -35,6 +36,7 @@ export function HostDrawer({
   open,
   initial,
   prefillAddress = "",
+  prefillProtocol = "ssh",
   groups,
   onClose,
   onSave,
@@ -57,10 +59,11 @@ export function HostDrawer({
 
   useEffect(() => {
     if (!open) return;
+    const initialProto = initial?.protocol ?? prefillProtocol ?? "ssh";
     setName(initial?.name ?? prefillAddress);
-    setProtocol(initial?.protocol ?? "ssh");
+    setProtocol(initialProto);
     setHostname(initial?.hostname ?? prefillAddress);
-    setPort(initial?.port ?? 22);
+    setPort(initial?.port ?? DEFAULT_PORTS[initialProto]);
     setUsername(initial?.username ?? "");
     setPassword("");
     setClearPassword(false);
@@ -72,7 +75,7 @@ export function HostDrawer({
     setFavorite(initial?.favorite ?? false);
     setSaveState("idle");
     setError(null);
-  }, [open, initial, prefillAddress]);
+  }, [open, initial, prefillAddress, prefillProtocol]);
 
   const showPortField = !useCloudflared || !preroutedPort;
 
@@ -176,15 +179,22 @@ export function HostDrawer({
                   </div>
 
                   {useCloudflared && (
-                    <label className="mt-3 flex cursor-pointer items-center gap-2 border-t border-[var(--t-border)] pt-2.5 text-xs text-[var(--t-text-secondary)]">
-                      <input
-                        type="checkbox"
-                        checked={!preroutedPort}
-                        onChange={(e) => setPreroutedPort(!e.target.checked)}
-                        className="accent-[var(--t-accent)]"
-                      />
-                      <span>Specify target port (if tunnel is not pre-routed)</span>
-                    </label>
+                    <div className="mt-3 space-y-2 border-t border-[var(--t-border)] pt-2.5">
+                      <p className="text-[11.5px] leading-relaxed text-[var(--t-text-muted)]">
+                        {preroutedPort
+                          ? "Self-pointed tunnel: binds an automatic local 127.0.0.1 proxy port without needing an IP or remote port."
+                          : "Custom target port will be passed to cloudflared via --destination."}
+                      </p>
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--t-text-secondary)]">
+                        <input
+                          type="checkbox"
+                          checked={!preroutedPort}
+                          onChange={(e) => setPreroutedPort(!e.target.checked)}
+                          className="accent-[var(--t-accent)]"
+                        />
+                        <span>Specify target port (if tunnel is not pre-routed)</span>
+                      </label>
+                    </div>
                   )}
                 </div>
 
@@ -197,7 +207,11 @@ export function HostDrawer({
                     value={hostname}
                     onChange={(e) => setHostname(e.target.value)}
                     placeholder={
-                      useCloudflared ? "ssh.yourdomain.com" : "192.168.1.10 or host.local"
+                      useCloudflared
+                        ? protocol === "vnc"
+                          ? "vnc.yourdomain.com"
+                          : "ssh.yourdomain.com"
+                        : "192.168.1.10 or host.local"
                     }
                     className="w-full rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 font-mono text-[13px] text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
                   />

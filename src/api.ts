@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   AppInfo,
   CloudflareStatus,
@@ -7,12 +7,15 @@ import type {
   CreateKeychainInput,
   CreatePortForwardInput,
   CreateSnippetInput,
+  FsEntry,
+  FtpConnectResult,
   HostEntry,
   HostGroup,
   KeychainItem,
   KnownHost,
   LocalDirListing,
   PortForward,
+  SerialPortInfoItem,
   SftpConnectResult,
   Snippet,
   SshConnectResult,
@@ -70,6 +73,7 @@ export const api = {
     port: number;
     username?: string;
     password?: string;
+    onFrame: Channel<ArrayBuffer>;
   }) => invoke<string>("connect_vnc", params),
   vncKey: (sessionId: string, keycode: number, down: boolean) =>
     invoke<void>("vnc_key", { sessionId, keycode, down }),
@@ -79,6 +83,8 @@ export const api = {
   vncClipboard: (sessionId: string, text: string) =>
     invoke<void>("vnc_clipboard", { sessionId, text }),
   closeVnc: (sessionId: string) => invoke<void>("close_vnc", { sessionId }),
+  setVncInputLock: (locked: boolean) =>
+    invoke<void>("set_vnc_input_lock", { locked }),
   resizeSsh: (sessionId: string, cols: number, rows: number) =>
     invoke<void>("resize_ssh", { sessionId, cols, rows }),
   closeSsh: (sessionId: string) => invoke<void>("close_ssh", { sessionId }),
@@ -168,4 +174,53 @@ export const api = {
   resizePty: (sessionId: string, cols: number, rows: number) =>
     invoke<void>("resize_pty", { sessionId, cols, rows }),
   closePty: (sessionId: string) => invoke<void>("close_pty", { sessionId }),
+  launchRdpSession: (params: {
+    hostId?: string;
+    host: string;
+    port: number;
+    username?: string;
+    password?: string;
+    width?: number;
+    height?: number;
+    fullscreen: boolean;
+    admin: boolean;
+    multimon: boolean;
+  }) => invoke<string>("launch_rdp_session", params),
+  telnetConnect: (
+    host: string,
+    port: number,
+    onData: Channel<ArrayBuffer>,
+  ) => invoke<string>("telnet_connect", { host, port, onData }),
+  telnetWrite: (sessionId: string, data: string) =>
+    invoke<void>("telnet_write", { sessionId, data }),
+  telnetClose: (sessionId: string) => invoke<void>("telnet_close", { sessionId }),
+  listSerialPorts: () => invoke<SerialPortInfoItem[]>("list_serial_ports"),
+  serialConnect: (
+    portName: string,
+    baudRate: number,
+    onData: Channel<ArrayBuffer>,
+  ) => invoke<string>("serial_connect", { portName, baudRate, onData }),
+  serialWrite: (sessionId: string, data: string) =>
+    invoke<void>("serial_write", { sessionId, data }),
+  serialClose: (sessionId: string) => invoke<void>("serial_close", { sessionId }),
+  ftpConnect: (params: {
+    hostId?: string;
+    host: string;
+    port: number;
+    username?: string;
+    password?: string;
+  }) => invoke<FtpConnectResult>("ftp_connect", params),
+  ftpListDir: (sessionId: string, path: string) =>
+    invoke<[string, FsEntry[]]>("ftp_list_dir", { sessionId, path }),
+  ftpMkdir: (sessionId: string, path: string) =>
+    invoke<void>("ftp_mkdir", { sessionId, path }),
+  ftpDelete: (sessionId: string, path: string, isDir: boolean) =>
+    invoke<void>("ftp_delete", { sessionId, path, isDir }),
+  ftpDownload: (sessionId: string, remotePath: string, localPath: string) =>
+    invoke<number>("ftp_download", { sessionId, remotePath, localPath }),
+  ftpUpload: (sessionId: string, localPath: string, remotePath: string) =>
+    invoke<number>("ftp_upload", { sessionId, localPath, remotePath }),
+  ftpClose: (sessionId: string) => invoke<void>("ftp_close", { sessionId }),
+  openBrowserWindow: (url: string, title?: string) =>
+    invoke<void>("open_browser_window", { url, title }),
 };
