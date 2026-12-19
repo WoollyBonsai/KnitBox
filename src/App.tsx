@@ -1044,6 +1044,7 @@ export default function App() {
                 ) : tab.kind === "ssh" && tab.targetHost && tab.targetPort ? (
                   <SshView
                     hostId={tab.hostId}
+                    tunnelSessionKey={tab.tunnelSessionKey}
                     targetHost={tab.targetHost}
                     targetPort={tab.targetPort}
                     displayHostname={tab.displayHostname ?? tab.targetHost}

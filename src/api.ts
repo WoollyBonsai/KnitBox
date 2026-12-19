@@ -49,6 +49,7 @@ export const api = {
   prepareForUpdate: () => invoke<void>("prepare_for_update"),
   connectSsh: (params: {
     hostId?: string;
+    tunnelSessionKey?: string;
     host: string;
     port: number;
     displayHostname: string;

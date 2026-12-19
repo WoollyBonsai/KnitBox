@@ -116,6 +116,7 @@ async fn connect_ssh(
     app: AppHandle,
     state: State<'_, AppState>,
     host_id: Option<String>,
+    tunnel_session_key: Option<String>,
     host: String,
     port: u16,
     display_hostname: String,
@@ -148,7 +149,17 @@ async fn connect_ssh(
             cols,
             rows,
         )
-        .await?;
+        .await
+        .map_err(|err| {
+            if let Some(ref key) = tunnel_session_key {
+                let logs = state.tunnels.get_logs(key);
+                if !logs.is_empty() {
+                    let tail = logs.iter().rev().take(4).cloned().collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+                    return format!("{err}\n\ncloudflared log:\n{tail}");
+                }
+            }
+            err
+        })?;
 
     let _ = state.db.record_known_host(
         display_hostname,
@@ -572,6 +583,13 @@ pub fn run() {
             resize_pty,
             close_pty,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running KnitBox");
+        .build(tauri::generate_context!())
+        .expect("error while building KnitBox")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = app_handle.try_state::<AppState>() {
+                    state.tunnels.stop_all();
+                }
+            }
+        });
 }
