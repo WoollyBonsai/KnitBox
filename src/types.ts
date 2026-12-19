@@ -214,7 +214,7 @@ export interface SshConnectResult {
 export interface SessionTab {
   id: string;
   title: string;
-  kind: "local-pty" | "ssh" | "sftp" | "placeholder";
+  kind: "local-pty" | "ssh" | "sftp" | "vnc" | "placeholder";
   shellCommand?: string;
   protocol: Protocol;
   subtitle?: string;

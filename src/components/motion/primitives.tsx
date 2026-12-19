@@ -98,9 +98,14 @@ export function HoldToConfirmButton({
     if (reset) setProgress(0);
   };
 
-  const start = (e: React.PointerEvent) => {
+  const start = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     if (done) return;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if pointer capture unavailable
+    }
     setHolding(true);
     startRef.current = performance.now();
     const tick = (now: number) => {
@@ -121,6 +126,17 @@ export function HoldToConfirmButton({
     rafRef.current = requestAnimationFrame(tick);
   };
 
+  const release = (e: React.PointerEvent<HTMLButtonElement>) => {
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    stop(true);
+  };
+
   useEffect(() => () => stop(false), []);
 
   return (
@@ -129,9 +145,8 @@ export function HoldToConfirmButton({
       title={title}
       onClick={(e) => e.stopPropagation()}
       onPointerDown={start}
-      onPointerUp={() => stop(true)}
-      onPointerLeave={() => stop(true)}
-      onPointerCancel={() => stop(true)}
+      onPointerUp={release}
+      onPointerCancel={release}
       animate={{ scale: holding ? 0.94 : done ? 1.06 : 1 }}
       transition={SPRING_SNAPPY}
       className={`relative overflow-hidden select-none ${className}`}
@@ -182,8 +197,8 @@ export function MagneticButton({
     const rect = ref.current.getBoundingClientRect();
     const dx = e.clientX - (rect.left + rect.width / 2);
     const dy = e.clientY - (rect.top + rect.height / 2);
-    mx.set(Math.max(-7, Math.min(7, dx * strength)));
-    my.set(Math.max(-5, Math.min(5, dy * strength)));
+    mx.set(Math.max(-4, Math.min(4, dx * strength)));
+    my.set(Math.max(-3, Math.min(3, dy * strength)));
   };
 
   const reset = () => {
@@ -191,8 +206,10 @@ export function MagneticButton({
     my.set(0);
   };
 
+  // Keep the <button> hit-target stationary so rapid clicks while moving the mouse
+  // always land; animate only the inner span visually.
   return (
-    <motion.button
+    <button
       ref={ref}
       type={type}
       title={title}
@@ -200,12 +217,16 @@ export function MagneticButton({
       onClick={onClick}
       onMouseMove={onMove}
       onMouseLeave={reset}
-      whileTap={disabled ? undefined : { scale: 0.96 }}
-      style={{ x, y }}
       className={className}
     >
-      {children}
-    </motion.button>
+      <motion.span
+        style={{ x, y }}
+        whileTap={disabled ? undefined : { scale: 0.97 }}
+        className="inline-flex h-full w-full items-center justify-center gap-1.5"
+      >
+        {children}
+      </motion.span>
+    </button>
   );
 }
 

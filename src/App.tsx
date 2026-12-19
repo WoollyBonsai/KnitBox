@@ -40,6 +40,7 @@ import { SshView } from "./components/SshView";
 import { TerminalView } from "./components/TerminalView";
 import { TermsView } from "./components/TermsView";
 import { UpdateModal } from "./components/UpdateModal";
+import { VncView } from "./components/VncView";
 import knitboxIcon from "./assets/knitbox-icon.png";
 import {
   KeychainView,
@@ -428,7 +429,12 @@ export default function App() {
       {
         id: tabId,
         title: host.name,
-        kind: host.protocol === "ssh" ? "ssh" : "placeholder",
+        kind:
+          host.protocol === "ssh"
+            ? "ssh"
+            : host.protocol === "vnc"
+              ? "vnc"
+              : "placeholder",
         protocol: host.protocol,
         subtitle: `${host.username ? `${host.username}@` : ""}${host.hostname}`,
         hostId: host.id,
@@ -478,7 +484,12 @@ export default function App() {
       {
         id,
         title: parsed.hostname,
-        kind: parsed.protocol === "ssh" ? "ssh" : "placeholder",
+        kind:
+          parsed.protocol === "ssh"
+            ? "ssh"
+            : parsed.protocol === "vnc"
+              ? "vnc"
+              : "placeholder",
         protocol: parsed.protocol,
         subtitle: `${parsed.username ? `${parsed.username}@` : ""}${parsed.hostname}`,
         targetHost,
@@ -1072,6 +1083,30 @@ export default function App() {
                         tab.routedEndpoint ?? tab.targetHost ?? "",
                         "connected",
                         fp ? `Authenticated (${fp})` : "Authenticated",
+                      );
+                    }}
+                  />
+                ) : tab.kind === "vnc" && tab.targetHost && tab.targetPort ? (
+                  <VncView
+                    hostId={tab.hostId}
+                    tunnelSessionKey={tab.tunnelSessionKey}
+                    targetHost={tab.targetHost}
+                    targetPort={tab.targetPort}
+                    displayHostname={tab.displayHostname ?? tab.targetHost}
+                    displayPort={tab.displayPort}
+                    initialUsername={tab.username ?? ""}
+                    tunneled={Boolean(tab.tunnelSessionKey)}
+                    active={isActive}
+                    onPasswordSaved={() => {
+                      void api.listHosts().then(setHosts).catch(() => {});
+                    }}
+                    onConnected={() => {
+                      void logEvent(
+                        tab.title,
+                        "vnc",
+                        tab.routedEndpoint ?? tab.targetHost ?? "",
+                        "connected",
+                        "VNC session established",
                       );
                     }}
                   />

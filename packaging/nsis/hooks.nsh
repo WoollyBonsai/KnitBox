@@ -5,26 +5,55 @@
 
 !macro NSIS_HOOK_PREUNINSTALL
   ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -Command "[System.Diagnostics.Process]::GetProcessesByName(\"cloudflared\") | ForEach-Object { try { if ($$_.MainModule.FileName -like \"*KnitBox*\") { $$_.Kill() } } catch {} }"'
+  Delete "$INSTDIR\icons\knitbox-*.ico"
+!macroend
+
+!macro KNITBOX_FLUSH_ICON_CACHE
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
+  ${If} ${FileExists} "$SYSDIR\ie4uinit.exe"
+    Exec '"$SYSDIR\ie4uinit.exe" -ClearIconCache'
+    Exec '"$SYSDIR\ie4uinit.exe" -show'
+  ${EndIf}
+!macroend
+
+!macro KNITBOX_REFRESH_DESKTOP_SHORTCUT
+  Delete "$DESKTOP\${PRODUCTNAME}.lnk"
+  CreateShortcut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe" "" "$INSTDIR\icons\knitbox-${VERSION}.ico" 0
+  !insertmacro SetLnkAppUserModelId "$DESKTOP\${PRODUCTNAME}.lnk"
+!macroend
+
+!macro NSIS_HOOK_PREFINISHPAGE
+  ; Prevent Finish-page "Create desktop shortcut" checkbox from resetting icon back to knitbox.exe,0
+  !ifdef MUI_FINISHPAGE_SHOWREADME_FUNCTION
+    !undef MUI_FINISHPAGE_SHOWREADME_FUNCTION
+  !endif
+  !define MUI_FINISHPAGE_SHOWREADME_FUNCTION KnitBoxCreateDesktopShortcut
+Function KnitBoxCreateDesktopShortcut
+  !insertmacro KNITBOX_REFRESH_DESKTOP_SHORTCUT
+  !insertmacro KNITBOX_FLUSH_ICON_CACHE
+FunctionEnd
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
-  ; Reset Desktop shortcut so Windows picks up updated icon cleanly on upgrades
-  Delete "$DESKTOP\${PRODUCTNAME}.lnk"
-  CreateShortcut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe" "" "$INSTDIR\${MAINBINARYNAME}.exe" 0
+  ; Point shortcuts to a versioned .ico file so Windows Explorer never serves stale IconCache entries
+  Delete "$INSTDIR\icons\knitbox-*.ico"
+  CopyFiles /SILENT "$INSTDIR\icons\icon.ico" "$INSTDIR\icons\knitbox-${VERSION}.ico"
 
-  ; Reset Start Menu shortcut icon as well
+  ; Refresh Desktop shortcut for the active install context
+  !insertmacro KNITBOX_REFRESH_DESKTOP_SHORTCUT
+
+  ; Refresh Start Menu shortcut icon as well
   !insertmacro MUI_STARTMENU_GETFOLDER Application $AppStartMenuFolder
   ${If} $AppStartMenuFolder != ""
     Delete "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk"
     CreateDirectory "$SMPROGRAMS\$AppStartMenuFolder"
-    CreateShortcut "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe" "" "$INSTDIR\${MAINBINARYNAME}.exe" 0
+    CreateShortcut "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe" "" "$INSTDIR\icons\knitbox-${VERSION}.ico" 0
+    !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk"
   ${Else}
     Delete "$SMPROGRAMS\${PRODUCTNAME}.lnk"
-    CreateShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe" "" "$INSTDIR\${MAINBINARYNAME}.exe" 0
+    CreateShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe" "" "$INSTDIR\icons\knitbox-${VERSION}.ico" 0
+    !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\${PRODUCTNAME}.lnk"
   ${EndIf}
 
-  ; Flush Windows Explorer shell icon cache (SHCNE_ASSOCCHANGED = 0x08000000)
-  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
-  IfFileExists "$SYSDIR\ie4uinit.exe" 0 +2
-    Exec '"$SYSDIR\ie4uinit.exe" -show'
+  !insertmacro KNITBOX_FLUSH_ICON_CACHE
 !macroend

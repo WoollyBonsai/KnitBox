@@ -5,6 +5,7 @@ mod pty;
 mod sftp;
 mod ssh;
 mod vault;
+mod vnc;
 
 use std::collections::HashMap;
 use tauri::{AppHandle, Manager, State};
@@ -19,12 +20,14 @@ use models::{
 use pty::PtyManager;
 use sftp::SftpManager;
 use ssh::{SshConnectResult, SshManager};
+use vnc::VncManager;
 
 struct AppState {
     db: Database,
     pty: PtyManager,
     ssh: SshManager,
     sftp: SftpManager,
+    vnc: VncManager,
     tunnels: TunnelManager,
 }
 
@@ -510,6 +513,82 @@ fn close_pty(state: State<AppState>, session_id: String) -> Result<(), String> {
     state.pty.close(&session_id)
 }
 
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn connect_vnc(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    host_id: Option<String>,
+    tunnel_session_key: Option<String>,
+    host: String,
+    port: u16,
+    username: Option<String>,
+    password: Option<String>,
+) -> Result<String, String> {
+    let resolved_pw = match password.as_deref() {
+        Some(p) if !p.is_empty() => Some(p.to_string()),
+        _ => match host_id.as_deref() {
+            Some(id) => state.db.get_host_password(id)?,
+            None => None,
+        },
+    };
+
+    state
+        .vnc
+        .connect(app, &state.ssh.runtime, host, port, username, resolved_pw)
+        .await
+        .map_err(|err| {
+            if let Some(ref key) = tunnel_session_key {
+                let logs = state.tunnels.get_logs(key);
+                if !logs.is_empty() {
+                    let tail = logs
+                        .iter()
+                        .rev()
+                        .take(4)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    return format!("{err}\n\ncloudflared log:\n{tail}");
+                }
+            }
+            err
+        })
+}
+
+#[tauri::command]
+fn vnc_key(state: State<AppState>, session_id: String, keycode: u32, down: bool) -> Result<(), String> {
+    state.vnc.send_key(&session_id, keycode, down)
+}
+
+#[tauri::command]
+fn vnc_pointer(
+    state: State<AppState>,
+    session_id: String,
+    x: u16,
+    y: u16,
+    buttons: u8,
+) -> Result<(), String> {
+    state.vnc.send_pointer(&session_id, x, y, buttons)
+}
+
+#[tauri::command]
+fn vnc_refresh(state: State<AppState>, session_id: String) -> Result<(), String> {
+    state.vnc.refresh(&session_id)
+}
+
+#[tauri::command]
+fn vnc_clipboard(state: State<AppState>, session_id: String, text: String) -> Result<(), String> {
+    state.vnc.send_clipboard(&session_id, text)
+}
+
+#[tauri::command]
+fn close_vnc(state: State<AppState>, session_id: String) {
+    state.vnc.close(&session_id);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut builder = tauri::Builder::default()
@@ -528,6 +607,7 @@ pub fn run() {
                 pty: PtyManager::default(),
                 ssh: SshManager::default(),
                 sftp: SftpManager::default(),
+                vnc: VncManager::default(),
                 tunnels: TunnelManager::default(),
             });
             Ok(())
@@ -582,6 +662,12 @@ pub fn run() {
             write_pty,
             resize_pty,
             close_pty,
+            connect_vnc,
+            vnc_key,
+            vnc_pointer,
+            vnc_refresh,
+            vnc_clipboard,
+            close_vnc,
         ])
         .build(tauri::generate_context!())
         .expect("error while building KnitBox")

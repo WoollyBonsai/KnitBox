@@ -63,6 +63,22 @@ export const api = {
   }) => invoke<SshConnectResult>("connect_ssh", params),
   writeSsh: (sessionId: string, data: string) =>
     invoke<void>("write_ssh", { sessionId, data }),
+  connectVnc: (params: {
+    hostId?: string;
+    tunnelSessionKey?: string;
+    host: string;
+    port: number;
+    username?: string;
+    password?: string;
+  }) => invoke<string>("connect_vnc", params),
+  vncKey: (sessionId: string, keycode: number, down: boolean) =>
+    invoke<void>("vnc_key", { sessionId, keycode, down }),
+  vncPointer: (sessionId: string, x: number, y: number, buttons: number) =>
+    invoke<void>("vnc_pointer", { sessionId, x, y, buttons }),
+  vncRefresh: (sessionId: string) => invoke<void>("vnc_refresh", { sessionId }),
+  vncClipboard: (sessionId: string, text: string) =>
+    invoke<void>("vnc_clipboard", { sessionId, text }),
+  closeVnc: (sessionId: string) => invoke<void>("close_vnc", { sessionId }),
   resizeSsh: (sessionId: string, cols: number, rows: number) =>
     invoke<void>("resize_ssh", { sessionId, cols, rows }),
   closeSsh: (sessionId: string) => invoke<void>("close_ssh", { sessionId }),
