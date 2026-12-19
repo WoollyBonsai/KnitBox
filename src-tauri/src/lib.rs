@@ -2,6 +2,7 @@ mod cloudflare;
 mod db;
 mod models;
 mod pty;
+mod ssh;
 
 use std::collections::HashMap;
 use tauri::{AppHandle, Manager, State};
@@ -14,10 +15,12 @@ use models::{
     PortForward, Snippet, TunnelSessionInfo,
 };
 use pty::PtyManager;
+use ssh::{SshConnectResult, SshManager};
 
 struct AppState {
     db: Database,
     pty: PtyManager,
+    ssh: SshManager,
     tunnels: TunnelManager,
 }
 
@@ -83,6 +86,92 @@ fn start_cloudflared_tunnel(
 #[tauri::command]
 fn stop_cloudflared_tunnel(state: State<AppState>, session_key: String) {
     state.tunnels.stop(&session_key);
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn connect_ssh(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    host: String,
+    port: u16,
+    display_hostname: String,
+    username: String,
+    password: Option<String>,
+    private_key_path: Option<String>,
+    passphrase: Option<String>,
+    cols: u16,
+    rows: u16,
+) -> Result<SshConnectResult, String> {
+    let result = state
+        .ssh
+        .connect(
+            app,
+            host,
+            port,
+            username,
+            password,
+            private_key_path,
+            passphrase,
+            cols,
+            rows,
+        )
+        .await?;
+
+    let _ = state.db.record_known_host(
+        display_hostname,
+        port,
+        result.key_type.clone(),
+        result.fingerprint.clone(),
+    );
+
+    Ok(result)
+}
+
+#[tauri::command]
+fn write_ssh(state: State<AppState>, session_id: String, data: String) -> Result<(), String> {
+    state.ssh.write(&session_id, &data)
+}
+
+#[tauri::command]
+fn resize_ssh(
+    state: State<AppState>,
+    session_id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    state.ssh.resize(&session_id, cols, rows)
+}
+
+#[tauri::command]
+fn close_ssh(state: State<AppState>, session_id: String) -> Result<(), String> {
+    state.ssh.close(&session_id)
+}
+
+#[tauri::command]
+fn list_local_ssh_keys() -> Vec<String> {
+    let mut keys = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        let ssh_dir = home.join(".ssh");
+        if let Ok(entries) = std::fs::read_dir(ssh_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if !name.ends_with(".pub")
+                        && name != "known_hosts"
+                        && name != "known_hosts.old"
+                        && name != "config"
+                        && name != "authorized_keys"
+                    {
+                        keys.push(path.to_string_lossy().to_string());
+                    }
+                }
+            }
+        }
+    }
+    keys.sort();
+    keys
 }
 
 #[tauri::command]
@@ -227,6 +316,7 @@ pub fn run() {
             app.manage(AppState {
                 db,
                 pty: PtyManager::default(),
+                ssh: SshManager::default(),
                 tunnels: TunnelManager::default(),
             });
             Ok(())
@@ -241,6 +331,11 @@ pub fn run() {
             delete_host,
             start_cloudflared_tunnel,
             stop_cloudflared_tunnel,
+            connect_ssh,
+            write_ssh,
+            resize_ssh,
+            close_ssh,
+            list_local_ssh_keys,
             list_keychain,
             create_keychain_item,
             delete_keychain_item,

@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { api } from "./api";
 import { HostDrawer } from "./components/HostDrawer";
+import { SshView } from "./components/SshView";
 import { TerminalView } from "./components/TerminalView";
 import { TermsView } from "./components/TermsView";
 import {
@@ -317,7 +318,9 @@ export default function App() {
     }
 
     const tabId = `host-${crypto.randomUUID()}`;
-    let routedEndpoint = `${host.hostname}${host.port ? `:${host.port}` : ""}`;
+    let targetHost = host.hostname;
+    let targetPort = host.port || DEFAULT_PORTS[host.protocol];
+    let routedEndpoint = `${host.hostname}${targetPort ? `:${targetPort}` : ""}`;
     let tunnelSessionKey: string | undefined;
 
     if (host.useCloudflared) {
@@ -331,6 +334,8 @@ export default function App() {
           customPort,
         );
         tunnelSessionKey = info.sessionKey;
+        targetHost = info.localHost;
+        targetPort = info.localPort;
         routedEndpoint = `${info.localHost}:${info.localPort}`;
         void logEvent(
           host.name,
@@ -346,7 +351,13 @@ export default function App() {
         return;
       }
     } else {
-      void logEvent(host.name, host.protocol, routedEndpoint, "queued", "Direct connection");
+      void logEvent(
+        host.name,
+        host.protocol,
+        routedEndpoint,
+        host.protocol === "ssh" ? "connecting" : "queued",
+        host.protocol === "ssh" ? "Opening SSH session" : "Direct connection",
+      );
     }
 
     setTabs((prev) => [
@@ -354,9 +365,13 @@ export default function App() {
       {
         id: tabId,
         title: host.name,
-        kind: "placeholder",
+        kind: host.protocol === "ssh" ? "ssh" : "placeholder",
         protocol: host.protocol,
         subtitle: `${host.username ? `${host.username}@` : ""}${host.hostname}`,
+        targetHost,
+        targetPort,
+        displayHostname: host.hostname,
+        username: host.username,
         routedEndpoint,
         tunnelSessionKey,
         host,
@@ -370,7 +385,9 @@ export default function App() {
     const parsed = parseQuickConnect(quickConnect);
     if (!parsed) return;
     const id = `qc-${crypto.randomUUID()}`;
-    let routedEndpoint = `${parsed.hostname}:${parsed.port}`;
+    let targetHost = parsed.hostname;
+    let targetPort = parsed.port || DEFAULT_PORTS[parsed.protocol];
+    let routedEndpoint = `${parsed.hostname}:${targetPort}`;
     let tunnelSessionKey: string | undefined;
 
     if (parsed.useCloudflared) {
@@ -382,6 +399,8 @@ export default function App() {
           null,
         );
         tunnelSessionKey = info.sessionKey;
+        targetHost = info.localHost;
+        targetPort = info.localPort;
         routedEndpoint = `${info.localHost}:${info.localPort}`;
       } catch (err) {
         setWarpError(err instanceof Error ? err.message : String(err));
@@ -394,15 +413,25 @@ export default function App() {
       {
         id,
         title: parsed.hostname,
-        kind: "placeholder",
+        kind: parsed.protocol === "ssh" ? "ssh" : "placeholder",
         protocol: parsed.protocol,
         subtitle: `${parsed.username ? `${parsed.username}@` : ""}${parsed.hostname}`,
+        targetHost,
+        targetPort,
+        displayHostname: parsed.hostname,
+        username: parsed.username,
         routedEndpoint,
         tunnelSessionKey,
       },
     ]);
     setActiveTabId(id);
-    void logEvent(parsed.hostname, parsed.protocol, routedEndpoint, "queued", "Quick connect");
+    void logEvent(
+      parsed.hostname,
+      parsed.protocol,
+      routedEndpoint,
+      parsed.protocol === "ssh" ? "connecting" : "queued",
+      "Quick connect",
+    );
     setQuickConnect("");
   };
 
@@ -929,6 +958,26 @@ export default function App() {
                     shellCommand={tab.shellCommand}
                     active={isActive}
                     terminalThemeId={terminalThemeId}
+                  />
+                ) : tab.kind === "ssh" && tab.targetHost && tab.targetPort ? (
+                  <SshView
+                    targetHost={tab.targetHost}
+                    targetPort={tab.targetPort}
+                    displayHostname={tab.displayHostname ?? tab.targetHost}
+                    initialUsername={tab.username ?? ""}
+                    tunneled={Boolean(tab.tunnelSessionKey)}
+                    active={isActive}
+                    terminalThemeId={terminalThemeId}
+                    onAuthenticated={(fp) => {
+                      void api.listKnownHosts().then(setKnownHosts).catch(() => {});
+                      void logEvent(
+                        tab.title,
+                        "ssh",
+                        tab.routedEndpoint ?? tab.targetHost ?? "",
+                        "connected",
+                        fp ? `Authenticated (${fp})` : "Authenticated",
+                      );
+                    }}
                   />
                 ) : (
                   <div className="flex h-full items-center justify-center bg-[var(--t-canvas)] p-8">

@@ -13,6 +13,7 @@ import type {
   KnownHost,
   PortForward,
   Snippet,
+  SshConnectResult,
   TunnelSessionInfo,
 } from "./types";
 
@@ -41,6 +42,23 @@ export const api = {
     }),
   stopCloudflaredTunnel: (sessionKey: string) =>
     invoke<void>("stop_cloudflared_tunnel", { sessionKey }),
+  connectSsh: (params: {
+    host: string;
+    port: number;
+    displayHostname: string;
+    username: string;
+    password?: string;
+    privateKeyPath?: string;
+    passphrase?: string;
+    cols: number;
+    rows: number;
+  }) => invoke<SshConnectResult>("connect_ssh", params),
+  writeSsh: (sessionId: string, data: string) =>
+    invoke<void>("write_ssh", { sessionId, data }),
+  resizeSsh: (sessionId: string, cols: number, rows: number) =>
+    invoke<void>("resize_ssh", { sessionId, cols, rows }),
+  closeSsh: (sessionId: string) => invoke<void>("close_ssh", { sessionId }),
+  listLocalSshKeys: () => invoke<string[]>("list_local_ssh_keys"),
   listKeychain: () => invoke<KeychainItem[]>("list_keychain"),
   createKeychainItem: (input: CreateKeychainInput) =>
     invoke<KeychainItem>("create_keychain_item", { input }),
