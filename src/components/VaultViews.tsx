@@ -330,18 +330,18 @@ export function SnippetsView({
 
   return (
     <div className="mx-auto max-w-4xl space-y-5 p-6">
-      <h1 className="text-lg font-semibold text-[var(--t-text)]">Snippets</h1>
+      <h1 className="text-[20px] font-semibold text-[var(--t-text)]">Snippets</h1>
 
       <form
         onSubmit={submit}
-        className="space-y-2.5 rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-4 shadow-xs"
+        className="space-y-3 rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-4 shadow-xs"
       >
         <div className="flex gap-2.5">
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Snippet title"
-            className="flex-1 rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 text-xs text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
+            className="flex-1 rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 text-[14px] text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
           />
           <ProgressButton
             type="submit"
@@ -349,7 +349,7 @@ export function SnippetsView({
             idleLabel="Save snippet"
             loadingLabel="Saving"
             doneLabel="Saved"
-            className="rounded-lg bg-[var(--t-accent)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--t-accent-hover)]"
+            className="rounded-lg bg-[var(--t-accent)] px-4 py-2 text-[13px] font-semibold text-white hover:bg-[var(--t-accent-hover)]"
           />
         </div>
         <textarea
@@ -357,7 +357,7 @@ export function SnippetsView({
           value={command}
           onChange={(e) => setCommand(e.target.value)}
           placeholder="docker system prune -af --volumes"
-          className="w-full resize-none rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 font-mono text-xs text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
+          className="w-full resize-none rounded-lg border border-[var(--t-border)] bg-[var(--t-input-bg)] px-3 py-2 font-mono text-[13px] text-[var(--t-text)] outline-none focus:border-[var(--t-accent)]"
         />
       </form>
 
@@ -374,7 +374,7 @@ export function SnippetsView({
               className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-4 shadow-xs transition-colors hover:border-[var(--t-border-strong)]"
             >
               <div className="flex items-center justify-between gap-2">
-                <h3 className="truncate text-sm font-semibold text-[var(--t-text)]">
+                <h3 className="truncate text-[15px] font-semibold text-[var(--t-text)]">
                   {sn.name}
                 </h3>
                 <div className="flex items-center gap-1">
@@ -384,17 +384,17 @@ export function SnippetsView({
                     className="rounded-lg p-1.5 text-[var(--t-text-muted)] hover:bg-[var(--t-hover)] hover:text-[var(--t-text)]"
                     title="Copy"
                   >
-                    <Copy className="h-3.5 w-3.5" />
+                    <Copy className="h-4 w-4" />
                   </MagneticButton>
                   <HoldToConfirmButton
                     onConfirm={() => onDelete(sn.id)}
                     className="rounded-lg p-1.5 text-[var(--t-text-muted)] hover:text-[var(--t-danger)]"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Trash2 className="h-4 w-4" />
                   </HoldToConfirmButton>
                 </div>
               </div>
-              <pre className="mt-2.5 overflow-x-auto rounded-lg bg-[var(--t-input-bg)] px-3 py-2 font-mono text-[11px] text-[var(--t-text-secondary)]">
+              <pre className="mt-2.5 overflow-x-auto rounded-lg bg-[var(--t-input-bg)] px-3 py-2.5 font-mono text-[13px] text-[var(--t-text-secondary)]">
                 {sn.command}
               </pre>
             </VelocityTiltCard>
@@ -415,30 +415,31 @@ export function KnownHostsView({
 }) {
   return (
     <div className="mx-auto max-w-4xl space-y-5 p-6">
-      <h1 className="text-lg font-semibold text-[var(--t-text)]">Known Hosts</h1>
+      <h1 className="text-[20px] font-semibold text-[var(--t-text)]">Known Hosts</h1>
       {entries.length === 0 ? (
         <EmptyBlock
           icon={<Fingerprint className="h-6 w-6" />}
           title="No known hosts"
         />
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           {entries.map((kh) => (
             <div
               key={kh.id}
-              className="flex items-center justify-between rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] px-4 py-3 text-xs shadow-xs"
+              className="flex items-center justify-between gap-4 rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] px-4 py-3.5 shadow-xs"
             >
-              <div>
-                <div className="font-mono font-semibold text-[var(--t-text)]">
-                  {kh.hostname}:{kh.port}
+              <div className="min-w-0">
+                <div className="font-mono text-[14.5px] font-semibold text-[var(--t-text)]">
+                  {kh.hostname}
+                  {kh.port ? `:${kh.port}` : ""}
                 </div>
-                <div className="font-mono text-[11px] text-[var(--t-text-muted)]">
+                <div className="mt-0.5 truncate font-mono text-[12.5px] text-[var(--t-text-muted)]">
                   {kh.keyType} • {kh.fingerprint}
                 </div>
               </div>
               <HoldToConfirmButton
                 onConfirm={() => onDelete(kh.id)}
-                className="rounded-lg border border-[var(--t-border)] px-2.5 py-1 text-[11px] text-[var(--t-text-muted)] hover:text-[var(--t-danger)]"
+                className="shrink-0 rounded-lg border border-[var(--t-border)] px-3 py-1.5 text-[12.5px] font-semibold text-[var(--t-text-muted)] hover:text-[var(--t-danger)]"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span>Hold</span>
@@ -462,11 +463,11 @@ export function LogsView({
   return (
     <div className="mx-auto max-w-4xl space-y-5 p-6">
       <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold text-[var(--t-text)]">Logs</h1>
+        <h1 className="text-[20px] font-semibold text-[var(--t-text)]">Logs</h1>
         {logs.length > 0 && (
           <HoldToConfirmButton
             onConfirm={onClear}
-            className="rounded-lg border border-[var(--t-border)] bg-[var(--t-surface)] px-3 py-1.5 text-xs text-[var(--t-text-secondary)] hover:border-[var(--t-danger)]/50 hover:text-[var(--t-danger)]"
+            className="rounded-lg border border-[var(--t-border)] bg-[var(--t-surface)] px-3.5 py-1.5 text-[13px] font-semibold text-[var(--t-text-secondary)] hover:border-[var(--t-danger)]/50 hover:text-[var(--t-danger)]"
           >
             <Trash2 className="h-3.5 w-3.5" />
             <span>Hold to clear</span>
@@ -481,27 +482,27 @@ export function LogsView({
           {logs.map((log, i) => (
             <div
               key={log.id}
-              className={`flex items-center justify-between gap-4 px-4 py-2.5 text-xs ${
+              className={`flex items-center justify-between gap-4 px-4 py-3 ${
                 i > 0 ? "border-t border-[var(--t-border)]" : ""
               }`}
             >
               <div className="flex min-w-0 items-center gap-3">
-                <span className="rounded border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-[var(--t-text)]">
+                <span className="rounded border border-[var(--t-border)] bg-[var(--t-surface-elevated)] px-2 py-0.5 font-mono text-[11.5px] font-semibold uppercase text-[var(--t-text)]">
                   {log.protocol}
                 </span>
                 <div className="min-w-0">
-                  <div className="truncate font-medium text-[var(--t-text)]">
+                  <div className="truncate text-[14px] font-semibold text-[var(--t-text)]">
                     {log.hostName}{" "}
-                    <span className="font-mono font-normal text-[var(--t-text-muted)]">
+                    <span className="font-mono text-[13px] font-normal text-[var(--t-text-muted)]">
                       {log.target}
                     </span>
                   </div>
-                  <div className="truncate text-[11px] text-[var(--t-text-secondary)]">
+                  <div className="truncate text-[12.5px] text-[var(--t-text-secondary)]">
                     {log.message}
                   </div>
                 </div>
               </div>
-              <span className="shrink-0 font-mono text-[10px] text-[var(--t-text-muted)]">
+              <span className="shrink-0 font-mono text-[12px] text-[var(--t-text-muted)]">
                 {new Date(log.createdAt).toLocaleTimeString()}
               </span>
             </div>

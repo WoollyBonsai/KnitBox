@@ -13,7 +13,7 @@ use crate::models::{
 };
 use crate::vault;
 
-pub const CURRENT_SCHEMA_VERSION: i32 = 4;
+pub const CURRENT_SCHEMA_VERSION: i32 = 5;
 
 pub struct Database {
     conn: Mutex<Connection>,
@@ -57,6 +57,9 @@ impl Database {
         }
         if current_version < 4 {
             apply_v4_schema(&conn).map_err(|e| format!("Failed to apply schema v4: {e}"))?;
+        }
+        if current_version < 5 {
+            apply_v5_schema(&conn).map_err(|e| format!("Failed to apply schema v5: {e}"))?;
         }
 
         Ok(Self {
@@ -519,32 +522,30 @@ impl Database {
         key_type: String,
         fingerprint: String,
     ) -> Result<(), String> {
-        if fingerprint.is_empty() {
+        if fingerprint.is_empty() || hostname.trim().is_empty() {
             return Ok(());
         }
+        let clean_host = hostname.trim().to_string();
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let exists: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM known_hosts WHERE hostname = ?1 AND port = ?2 AND fingerprint = ?3",
-                params![hostname, port, fingerprint],
-                |row| row.get(0),
-            )
-            .unwrap_or(0);
-        if exists == 0 {
-            conn.execute(
-                "INSERT INTO known_hosts (id, hostname, port, key_type, fingerprint, added_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    Uuid::new_v4().to_string(),
-                    hostname,
-                    port,
-                    key_type,
-                    fingerprint,
-                    Utc::now().to_rfc3339(),
-                ],
-            )
-            .map_err(|e| e.to_string())?;
-        }
+        // Keep one canonical entry per hostname (latest key/port) to prevent duplicate rows.
+        conn.execute(
+            "DELETE FROM known_hosts WHERE LOWER(hostname) = LOWER(?1)",
+            params![clean_host],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO known_hosts (id, hostname, port, key_type, fingerprint, added_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                Uuid::new_v4().to_string(),
+                clean_host,
+                port,
+                key_type,
+                fingerprint,
+                Utc::now().to_rfc3339(),
+            ],
+        )
+        .map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -781,6 +782,24 @@ fn apply_v4_schema(conn: &Connection) -> SqlResult<()> {
         BEGIN;
         ALTER TABLE hosts ADD COLUMN encrypted_password TEXT NOT NULL DEFAULT '';
         PRAGMA user_version = 4;
+        COMMIT;
+        ",
+    )
+}
+
+fn apply_v5_schema(conn: &Connection) -> SqlResult<()> {
+    conn.execute_batch(
+        "
+        BEGIN;
+        DELETE FROM known_hosts
+        WHERE id NOT IN (
+            SELECT id FROM (
+                SELECT id, MAX(added_at)
+                FROM known_hosts
+                GROUP BY LOWER(hostname)
+            )
+        );
+        PRAGMA user_version = 5;
         COMMIT;
         ",
     )

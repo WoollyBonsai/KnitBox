@@ -119,6 +119,7 @@ async fn connect_ssh(
     host: String,
     port: u16,
     display_hostname: String,
+    display_port: Option<u16>,
     username: String,
     password: Option<String>,
     private_key_path: Option<String>,
@@ -151,7 +152,7 @@ async fn connect_ssh(
 
     let _ = state.db.record_known_host(
         display_hostname,
-        port,
+        display_port.unwrap_or(port),
         result.key_type.clone(),
         result.fingerprint.clone(),
     );

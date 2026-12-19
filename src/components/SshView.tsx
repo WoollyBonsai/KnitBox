@@ -25,6 +25,7 @@ interface SshViewProps {
   targetHost: string;
   targetPort: number;
   displayHostname: string;
+  displayPort?: number;
   initialUsername: string;
   tunneled: boolean;
   active: boolean;
@@ -41,6 +42,7 @@ export function SshView({
   targetHost,
   targetPort,
   displayHostname,
+  displayPort,
   initialUsername,
   tunneled,
   active,
@@ -158,6 +160,7 @@ export function SshView({
         host: targetHost,
         port: targetPort,
         displayHostname,
+        displayPort,
         username: authUser.trim(),
         password: authPassword,
         privateKeyPath: authKeyPath,

@@ -4,7 +4,6 @@ import { check as checkUpdater, type Update } from "@tauri-apps/plugin-updater";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRightLeft,
-  Box,
   ChevronDown,
   Clock,
   CloudOff,
@@ -41,6 +40,7 @@ import { SshView } from "./components/SshView";
 import { TerminalView } from "./components/TerminalView";
 import { TermsView } from "./components/TermsView";
 import { UpdateModal } from "./components/UpdateModal";
+import knitboxIcon from "./assets/knitbox-icon.png";
 import {
   KeychainView,
   KnownHostsView,
@@ -378,6 +378,11 @@ export default function App() {
     const tabId = `host-${crypto.randomUUID()}`;
     let targetHost = host.hostname;
     let targetPort = host.port || DEFAULT_PORTS[host.protocol];
+    const displayPort = host.useCloudflared
+      ? host.preroutedPort
+        ? DEFAULT_PORTS[host.protocol]
+        : host.port || DEFAULT_PORTS[host.protocol]
+      : targetPort;
     let routedEndpoint = `${host.hostname}${targetPort ? `:${targetPort}` : ""}`;
     let tunnelSessionKey: string | undefined;
 
@@ -430,6 +435,7 @@ export default function App() {
         targetHost,
         targetPort,
         displayHostname: host.hostname,
+        displayPort,
         username: host.username,
         routedEndpoint,
         tunnelSessionKey,
@@ -694,7 +700,7 @@ export default function App() {
                 : "text-[var(--t-titlebar-muted)] hover:text-white"
             }`}
           >
-            <Box className="h-3.5 w-3.5" />
+            <img src={knitboxIcon} alt="KnitBox" className="h-4 w-4 rounded-sm" />
             <span>Vaults</span>
             <CloudOff className="h-3 w-3 text-[var(--t-titlebar-muted)]" />
           </button>
@@ -1041,6 +1047,7 @@ export default function App() {
                     targetHost={tab.targetHost}
                     targetPort={tab.targetPort}
                     displayHostname={tab.displayHostname ?? tab.targetHost}
+                    displayPort={tab.displayPort}
                     initialUsername={tab.username ?? ""}
                     tunneled={Boolean(tab.tunnelSessionKey)}
                     active={isActive}
@@ -1628,9 +1635,16 @@ export default function App() {
               {nav === "settings" && (
                 <div className="h-full overflow-y-auto p-6">
                   <div className="mx-auto max-w-3xl space-y-5">
-                    <h1 className="text-[19px] font-semibold text-[var(--t-text)]">
-                      Settings &amp; Updates
-                    </h1>
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={knitboxIcon}
+                        alt="KnitBox"
+                        className="h-10 w-10 rounded-xl border border-[var(--t-border)]"
+                      />
+                      <h1 className="text-[20px] font-semibold text-[var(--t-text)]">
+                        Settings &amp; Updates
+                      </h1>
+                    </div>
 
                     {/* App Updates Panel */}
                     <div className="rounded-xl border border-[var(--t-border)] bg-[var(--t-surface)] p-5 shadow-xs">
