@@ -1,3 +1,12 @@
+!macro NSIS_HOOK_PREINSTALL
+  ; Ensure any lingering KnitBox-bundled cloudflared.exe releases its file lock before copying
+  ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -Command "[System.Diagnostics.Process]::GetProcessesByName(\"cloudflared\") | ForEach-Object { try { if ($$_.MainModule.FileName -like \"*KnitBox*\") { $$_.Kill() } } catch {} }"'
+!macroend
+
+!macro NSIS_HOOK_PREUNINSTALL
+  ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -Command "[System.Diagnostics.Process]::GetProcessesByName(\"cloudflared\") | ForEach-Object { try { if ($$_.MainModule.FileName -like \"*KnitBox*\") { $$_.Kill() } } catch {} }"'
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   ; Reset Desktop shortcut so Windows picks up updated icon cleanly on upgrades
   Delete "$DESKTOP\${PRODUCTNAME}.lnk"

@@ -1,8 +1,9 @@
 use std::collections::HashMap;
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::io::{BufRead, BufReader};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
@@ -22,6 +23,7 @@ fn silent_command(program: &PathBuf) -> Command {
 
 pub struct ActiveTunnel {
     pub child: Child,
+    pub logs: Arc<Mutex<Vec<String>>>,
 }
 
 #[derive(Default)]
@@ -31,7 +33,7 @@ pub struct TunnelManager {
 
 impl TunnelManager {
     /// Finds a free ephemeral TCP port on 127.0.0.1 and launches
-    /// `cloudflared access <subcommand> --hostname <hostname> --url 127.0.0.1:<free_port>`.
+    /// `cloudflared access tcp --hostname <hostname> --url 127.0.0.1:<free_port>`.
     pub fn start(
         &self,
         session_key: String,
@@ -42,7 +44,6 @@ impl TunnelManager {
         let bin = find_cloudflared()
             .ok_or_else(|| "cloudflared binary not found on system or in binaries/".to_string())?;
 
-        // Find an open localhost port dynamically.
         let listener = TcpListener::bind("127.0.0.1:0")
             .map_err(|e| format!("Failed to allocate free local port: {e}"))?;
         let local_port = listener
@@ -71,37 +72,54 @@ impl TunnelManager {
             .spawn()
             .map_err(|e| format!("Failed to start cloudflared tunnel: {e}"))?;
 
-        // Wait briefly for cloudflared to bind 127.0.0.1:<local_port> so callers can connect immediately.
-        let addr: SocketAddr = local_url
-            .parse()
-            .map_err(|e| format!("Invalid local tunnel socket address: {e}"))?;
-        let deadline = Instant::now() + Duration::from_secs(4);
-        let mut ready = false;
-        while Instant::now() < deadline {
-            if let Ok(Some(status)) = child.try_wait() {
-                return Err(format!(
-                    "cloudflared exited early ({status}) for hostname {hostname}"
-                ));
-            }
-            if TcpStream::connect_timeout(&addr, Duration::from_millis(120)).is_ok() {
-                ready = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(100));
+        let logs: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let (ready_tx, ready_rx) = mpsc::channel::<()>();
+
+        if let Some(stderr) = child.stderr.take() {
+            let logs_ref = Arc::clone(&logs);
+            std::thread::spawn(move || {
+                let reader = BufReader::new(stderr);
+                let mut signaled = false;
+                for line in reader.lines().map_while(Result::ok) {
+                    if !signaled
+                        && (line.contains("Start Websocket listener")
+                            || line.to_lowercase().contains("listening"))
+                    {
+                        signaled = true;
+                        let _ = ready_tx.send(());
+                    }
+                    if let Ok(mut buf) = logs_ref.lock() {
+                        buf.push(line);
+                        if buf.len() > 50 {
+                            let excess = buf.len() - 50;
+                            buf.drain(0..excess);
+                        }
+                    }
+                }
+            });
         }
 
-        if !ready {
-            // Leave it running if still alive; some Cloudflare Access policies wait for browser SSO on first connect.
+        // Wait cleanly for cloudflared's stderr "Start Websocket listener" line without
+        // sending a dummy TCP probe that could trip Cloudflare Access edge handshakes.
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < deadline {
             if let Ok(Some(status)) = child.try_wait() {
+                let tail = logs
+                    .lock()
+                    .map(|b| b.join(" | "))
+                    .unwrap_or_default();
                 return Err(format!(
-                    "cloudflared failed to bind {local_url} (exit {status})"
+                    "cloudflared exited early ({status}) for {hostname}: {tail}"
                 ));
+            }
+            if ready_rx.recv_timeout(Duration::from_millis(80)).is_ok() {
+                break;
             }
         }
 
         self.stop_inner(&session_key);
         if let Ok(mut map) = self.active.lock() {
-            map.insert(session_key.clone(), ActiveTunnel { child });
+            map.insert(session_key.clone(), ActiveTunnel { child, logs });
         }
 
         Ok(TunnelSessionInfo {
@@ -110,6 +128,17 @@ impl TunnelManager {
             local_port,
             hostname,
         })
+    }
+
+    pub fn get_logs(&self, session_key: &str) -> Vec<String> {
+        if let Ok(map) = self.active.lock() {
+            if let Some(active) = map.get(session_key) {
+                if let Ok(buf) = active.logs.lock() {
+                    return buf.clone();
+                }
+            }
+        }
+        Vec::new()
     }
 
     pub fn stop(&self, session_key: &str) {

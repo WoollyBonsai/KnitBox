@@ -22,6 +22,7 @@ import { OriginMenu, ProgressButton } from "./motion/primitives";
 
 interface SshViewProps {
   hostId?: string;
+  tunnelSessionKey?: string;
   targetHost: string;
   targetPort: number;
   displayHostname: string;
@@ -39,6 +40,7 @@ interface SshViewProps {
 
 export function SshView({
   hostId,
+  tunnelSessionKey,
   targetHost,
   targetPort,
   displayHostname,
@@ -157,6 +159,7 @@ export function SshView({
       const rows = termRef.current?.rows || 30;
       const res = await api.connectSsh({
         hostId,
+        tunnelSessionKey,
         host: targetHost,
         port: targetPort,
         displayHostname,
