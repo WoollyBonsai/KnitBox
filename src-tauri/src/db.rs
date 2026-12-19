@@ -8,10 +8,12 @@ use rusqlite::{params, Connection, Result as SqlResult};
 use uuid::Uuid;
 
 use crate::models::{
-    CreateHostInput, CreateTunnelInput, HostEntry, HostGroup, TunnelProfile,
+    ConnectionLog, CreateHostInput, CreateKeychainInput, CreatePortForwardInput,
+    CreateSnippetInput, CreateTunnelInput, HostEntry, HostGroup, KeychainItem, KnownHost,
+    PortForward, Snippet, TunnelProfile,
 };
 
-const CURRENT_SCHEMA_VERSION: i32 = 1;
+const CURRENT_SCHEMA_VERSION: i32 = 2;
 
 pub struct Database {
     conn: Mutex<Connection>,
@@ -47,6 +49,9 @@ impl Database {
         if current_version < 1 {
             apply_v1_schema(&conn).map_err(|e| format!("Failed to apply schema v1: {e}"))?;
         }
+        if current_version < 2 {
+            apply_v2_schema(&conn).map_err(|e| format!("Failed to apply schema v2: {e}"))?;
+        }
 
         Ok(Self {
             conn: Mutex::new(conn),
@@ -70,12 +75,7 @@ impl Database {
                 })
             })
             .map_err(|e| e.to_string())?;
-
-        let mut items = Vec::new();
-        for item in rows {
-            items.push(item.map_err(|e| e.to_string())?);
-        }
-        Ok(items)
+        rows.collect::<SqlResult<Vec<_>>>().map_err(|e| e.to_string())
     }
 
     pub fn create_group(&self, name: String, color: String) -> Result<HostGroup, String> {
@@ -127,12 +127,7 @@ impl Database {
                 })
             })
             .map_err(|e| e.to_string())?;
-
-        let mut items = Vec::new();
-        for item in rows {
-            items.push(item.map_err(|e| e.to_string())?);
-        }
-        Ok(items)
+        rows.collect::<SqlResult<Vec<_>>>().map_err(|e| e.to_string())
     }
 
     pub fn create_host(&self, input: CreateHostInput) -> Result<HostEntry, String> {
@@ -247,12 +242,7 @@ impl Database {
                 })
             })
             .map_err(|e| e.to_string())?;
-
-        let mut items = Vec::new();
-        for item in rows {
-            items.push(item.map_err(|e| e.to_string())?);
-        }
-        Ok(items)
+        rows.collect::<SqlResult<Vec<_>>>().map_err(|e| e.to_string())
     }
 
     pub fn create_tunnel(&self, input: CreateTunnelInput) -> Result<TunnelProfile, String> {
@@ -288,6 +278,263 @@ impl Database {
     pub fn delete_tunnel(&self, id: String) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute("DELETE FROM tunnels WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_keychain(&self) -> Result<Vec<KeychainItem>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, label, kind, username, public_key, fingerprint, notes, created_at
+                 FROM keychain_items ORDER BY created_at DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(KeychainItem {
+                    id: row.get(0)?,
+                    label: row.get(1)?,
+                    kind: row.get(2)?,
+                    username: row.get(3)?,
+                    public_key: row.get(4)?,
+                    fingerprint: row.get(5)?,
+                    notes: row.get(6)?,
+                    created_at: row.get(7)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<SqlResult<Vec<_>>>().map_err(|e| e.to_string())
+    }
+
+    pub fn create_keychain_item(&self, input: CreateKeychainInput) -> Result<KeychainItem, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let item = KeychainItem {
+            id: Uuid::new_v4().to_string(),
+            label: input.label.trim().to_string(),
+            kind: input.kind.to_lowercase(),
+            username: input.username.trim().to_string(),
+            public_key: input.public_key,
+            fingerprint: input.fingerprint,
+            notes: input.notes,
+            created_at: Utc::now().to_rfc3339(),
+        };
+        conn.execute(
+            "INSERT INTO keychain_items (id, label, kind, username, public_key, fingerprint, notes, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                item.id, item.label, item.kind, item.username,
+                item.public_key, item.fingerprint, item.notes, item.created_at
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(item)
+    }
+
+    pub fn delete_keychain_item(&self, id: String) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM keychain_items WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_port_forwards(&self) -> Result<Vec<PortForward>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, label, direction, bind_host, bind_port, target_host, target_port, host_id, created_at
+                 FROM port_forwards ORDER BY created_at DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(PortForward {
+                    id: row.get(0)?,
+                    label: row.get(1)?,
+                    direction: row.get(2)?,
+                    bind_host: row.get(3)?,
+                    bind_port: row.get(4)?,
+                    target_host: row.get(5)?,
+                    target_port: row.get(6)?,
+                    host_id: row.get(7)?,
+                    created_at: row.get(8)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<SqlResult<Vec<_>>>().map_err(|e| e.to_string())
+    }
+
+    pub fn create_port_forward(&self, input: CreatePortForwardInput) -> Result<PortForward, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let pf = PortForward {
+            id: Uuid::new_v4().to_string(),
+            label: input.label.trim().to_string(),
+            direction: input.direction.to_lowercase(),
+            bind_host: input.bind_host.trim().to_string(),
+            bind_port: input.bind_port,
+            target_host: input.target_host.trim().to_string(),
+            target_port: input.target_port,
+            host_id: input.host_id,
+            created_at: Utc::now().to_rfc3339(),
+        };
+        conn.execute(
+            "INSERT INTO port_forwards (id, label, direction, bind_host, bind_port, target_host, target_port, host_id, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                pf.id, pf.label, pf.direction, pf.bind_host, pf.bind_port,
+                pf.target_host, pf.target_port, pf.host_id, pf.created_at
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(pf)
+    }
+
+    pub fn delete_port_forward(&self, id: String) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM port_forwards WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_snippets(&self) -> Result<Vec<Snippet>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, command, tags, notes, created_at, updated_at
+                 FROM snippets ORDER BY updated_at DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                let tags_json: String = row.get(3)?;
+                let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
+                Ok(Snippet {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    command: row.get(2)?,
+                    tags,
+                    notes: row.get(4)?,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<SqlResult<Vec<_>>>().map_err(|e| e.to_string())
+    }
+
+    pub fn create_snippet(&self, input: CreateSnippetInput) -> Result<Snippet, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        let sn = Snippet {
+            id: Uuid::new_v4().to_string(),
+            name: input.name.trim().to_string(),
+            command: input.command,
+            tags: input.tags,
+            notes: input.notes,
+            created_at: now.clone(),
+            updated_at: now,
+        };
+        let tags_json = serde_json::to_string(&sn.tags).unwrap_or_else(|_| "[]".to_string());
+        conn.execute(
+            "INSERT INTO snippets (id, name, command, tags, notes, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![sn.id, sn.name, sn.command, tags_json, sn.notes, sn.created_at, sn.updated_at],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(sn)
+    }
+
+    pub fn delete_snippet(&self, id: String) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM snippets WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_known_hosts(&self) -> Result<Vec<KnownHost>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, hostname, port, key_type, fingerprint, added_at
+                 FROM known_hosts ORDER BY added_at DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(KnownHost {
+                    id: row.get(0)?,
+                    hostname: row.get(1)?,
+                    port: row.get(2)?,
+                    key_type: row.get(3)?,
+                    fingerprint: row.get(4)?,
+                    added_at: row.get(5)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<SqlResult<Vec<_>>>().map_err(|e| e.to_string())
+    }
+
+    pub fn delete_known_host(&self, id: String) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM known_hosts WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_logs(&self) -> Result<Vec<ConnectionLog>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, host_name, protocol, target, status, message, created_at
+                 FROM connection_logs ORDER BY created_at DESC LIMIT 200",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(ConnectionLog {
+                    id: row.get(0)?,
+                    host_name: row.get(1)?,
+                    protocol: row.get(2)?,
+                    target: row.get(3)?,
+                    status: row.get(4)?,
+                    message: row.get(5)?,
+                    created_at: row.get(6)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<SqlResult<Vec<_>>>().map_err(|e| e.to_string())
+    }
+
+    pub fn append_log(
+        &self,
+        host_name: String,
+        protocol: String,
+        target: String,
+        status: String,
+        message: String,
+    ) -> Result<ConnectionLog, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let log = ConnectionLog {
+            id: Uuid::new_v4().to_string(),
+            host_name,
+            protocol,
+            target,
+            status,
+            message,
+            created_at: Utc::now().to_rfc3339(),
+        };
+        conn.execute(
+            "INSERT INTO connection_logs (id, host_name, protocol, target, status, message, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![log.id, log.host_name, log.protocol, log.target, log.status, log.message, log.created_at],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(log)
+    }
+
+    pub fn clear_logs(&self) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM connection_logs", [])
             .map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -337,7 +584,7 @@ fn apply_v1_schema(conn: &Connection) -> SqlResult<()> {
         CREATE TABLE IF NOT EXISTS groups (
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
-            color TEXT NOT NULL DEFAULT '#6c7aff',
+            color TEXT NOT NULL DEFAULT '#1085ee',
             created_at TEXT NOT NULL
         );
 
@@ -375,6 +622,68 @@ fn apply_v1_schema(conn: &Connection) -> SqlResult<()> {
         );
 
         PRAGMA user_version = 1;
+        COMMIT;
+        ",
+    )
+}
+
+fn apply_v2_schema(conn: &Connection) -> SqlResult<()> {
+    conn.execute_batch(
+        "
+        BEGIN;
+        CREATE TABLE IF NOT EXISTS keychain_items (
+            id TEXT PRIMARY KEY,
+            label TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            username TEXT NOT NULL DEFAULT '',
+            public_key TEXT NOT NULL DEFAULT '',
+            fingerprint TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS port_forwards (
+            id TEXT PRIMARY KEY,
+            label TEXT NOT NULL,
+            direction TEXT NOT NULL,
+            bind_host TEXT NOT NULL DEFAULT '127.0.0.1',
+            bind_port INTEGER NOT NULL,
+            target_host TEXT NOT NULL,
+            target_port INTEGER NOT NULL,
+            host_id TEXT REFERENCES hosts(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS snippets (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            command TEXT NOT NULL,
+            tags TEXT NOT NULL DEFAULT '[]',
+            notes TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS known_hosts (
+            id TEXT PRIMARY KEY,
+            hostname TEXT NOT NULL,
+            port INTEGER NOT NULL,
+            key_type TEXT NOT NULL,
+            fingerprint TEXT NOT NULL,
+            added_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS connection_logs (
+            id TEXT PRIMARY KEY,
+            host_name TEXT NOT NULL,
+            protocol TEXT NOT NULL,
+            target TEXT NOT NULL,
+            status TEXT NOT NULL,
+            message TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+
+        PRAGMA user_version = 2;
         COMMIT;
         ",
     )

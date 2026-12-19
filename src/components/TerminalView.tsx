@@ -4,24 +4,55 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
+import type { ThemeMode } from "../types";
 
 interface TerminalViewProps {
   shellCommand: string;
   active: boolean;
+  theme: ThemeMode;
   onExit?: () => void;
 }
 
-interface PtyOutputEvent {
-  sessionId: string;
-  data: string;
-}
+const DARK_TERM = {
+  background: "#12151e",
+  foreground: "#e8ecf4",
+  cursor: "#1890ff",
+  cursorAccent: "#12151e",
+  selectionBackground: "#2c3d66",
+  black: "#1b1f2c",
+  red: "#f05a5b",
+  green: "#22c55e",
+  yellow: "#f5b942",
+  blue: "#3ca0ff",
+  magenta: "#c084fc",
+  cyan: "#2dd4bf",
+  white: "#e8ecf4",
+};
 
-interface PtyExitEvent {
-  sessionId: string;
-}
+const LIGHT_TERM = {
+  background: "#ffffff",
+  foreground: "#161923",
+  cursor: "#1085ee",
+  cursorAccent: "#ffffff",
+  selectionBackground: "#cfe4fb",
+  black: "#161923",
+  red: "#dc2626",
+  green: "#16a34a",
+  yellow: "#d97706",
+  blue: "#1085ee",
+  magenta: "#9333ea",
+  cyan: "#0d9488",
+  white: "#f3f5f8",
+};
 
-export function TerminalView({ shellCommand, active, onExit }: TerminalViewProps) {
+export function TerminalView({
+  shellCommand,
+  active,
+  theme,
+  onExit,
+}: TerminalViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const sessionRef = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -37,30 +68,9 @@ export function TerminalView({ shellCommand, active, onExit }: TerminalViewProps
       fontSize: 13.5,
       lineHeight: 1.28,
       fontFamily: '"Cascadia Mono", "JetBrains Mono", Consolas, monospace',
-      theme: {
-        background: "#0e111a",
-        foreground: "#e6eaf5",
-        cursor: "#00d1a8",
-        cursorAccent: "#0e111a",
-        selectionBackground: "#2f3d63",
-        black: "#1a2030",
-        red: "#ff6b6b",
-        green: "#00d1a8",
-        yellow: "#f5b942",
-        blue: "#5b8cff",
-        magenta: "#c792ea",
-        cyan: "#4fd1c5",
-        white: "#e6eaf5",
-        brightBlack: "#5f6b8a",
-        brightRed: "#ff8787",
-        brightGreen: "#38e8c6",
-        brightYellow: "#ffd166",
-        brightBlue: "#82aaff",
-        brightMagenta: "#d8b4fe",
-        brightCyan: "#7ee8de",
-        brightWhite: "#ffffff",
-      },
+      theme: theme === "dark" ? DARK_TERM : LIGHT_TERM,
     });
+    termRef.current = term;
 
     const fit = new FitAddon();
     fitRef.current = fit;
@@ -77,38 +87,43 @@ export function TerminalView({ shellCommand, active, onExit }: TerminalViewProps
 
     const init = async () => {
       try {
-        unlistenOutput = await listen<PtyOutputEvent>("pty-output", (event) => {
-          if (event.payload.sessionId === sessionRef.current) {
-            term.write(event.payload.data);
-          }
-        });
+        unlistenOutput = await listen<{ sessionId: string; data: string }>(
+          "pty-output",
+          (event) => {
+            if (event.payload.sessionId === sessionRef.current) {
+              term.write(event.payload.data);
+            }
+          },
+        );
+        unlistenExit = await listen<{ sessionId: string }>(
+          "pty-exit",
+          (event) => {
+            if (event.payload.sessionId === sessionRef.current) {
+              term.writeln("\r\n\x1b[90m[Session exited]\x1b[0m");
+              setExited(true);
+              sessionRef.current = null;
+              onExit?.();
+            }
+          },
+        );
 
-        unlistenExit = await listen<PtyExitEvent>("pty-exit", (event) => {
-          if (event.payload.sessionId === sessionRef.current) {
-            term.writeln("\r\n\x1b[90m[Session exited]\x1b[0m");
-            setExited(true);
-            sessionRef.current = null;
-            onExit?.();
-          }
-        });
-
-        const cols = term.cols || 80;
-        const rows = term.rows || 24;
-        const sid = await api.spawnLocalPty(shellCommand, cols, rows);
+        const sid = await api.spawnLocalPty(
+          shellCommand,
+          term.cols || 80,
+          term.rows || 24,
+        );
         if (disposed) {
           await api.closePty(sid);
           return;
         }
         sessionRef.current = sid;
-
         term.onData((data) => {
           if (sessionRef.current) {
             void api.writePty(sessionRef.current, data);
           }
         });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        setError(msg);
+        setError(err instanceof Error ? err.message : String(err));
       }
     };
 
@@ -122,7 +137,7 @@ export function TerminalView({ shellCommand, active, onExit }: TerminalViewProps
           void api.resizePty(sessionRef.current, term.cols, term.rows);
         }
       } catch {
-        // Ignore transient resize errors while tab is hidden
+        // ignore transient errors
       }
     });
     resizeObserver.observe(el);
@@ -138,8 +153,15 @@ export function TerminalView({ shellCommand, active, onExit }: TerminalViewProps
         void api.closePty(sid);
       }
       term.dispose();
+      termRef.current = null;
     };
   }, [shellCommand]);
+
+  useEffect(() => {
+    if (termRef.current) {
+      termRef.current.options.theme = theme === "dark" ? DARK_TERM : LIGHT_TERM;
+    }
+  }, [theme]);
 
   useEffect(() => {
     if (active && fitRef.current) {
@@ -155,20 +177,27 @@ export function TerminalView({ shellCommand, active, onExit }: TerminalViewProps
 
   if (error) {
     return (
-      <div className="flex h-full items-center justify-center bg-[#0e111a] p-6">
-        <div className="max-w-md rounded-xl border border-[#ef5350]/40 bg-[#1a2030] p-5 text-sm">
-          <div className="font-semibold text-[#ff8787]">Failed to start terminal</div>
-          <p className="mt-2 font-mono text-xs text-[#8c96b2]">{error}</p>
+      <div className="flex h-full items-center justify-center bg-[var(--t-canvas)] p-6">
+        <div className="max-w-md rounded-xl border border-[var(--t-danger)]/40 bg-[var(--t-surface)] p-5 text-sm shadow-sm">
+          <div className="font-semibold text-[var(--t-danger)]">
+            Failed to start terminal
+          </div>
+          <p className="mt-2 font-mono text-xs text-[var(--t-text-secondary)]">
+            {error}
+          </p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="relative h-full w-full bg-[#0e111a]">
+    <div
+      className="relative h-full w-full"
+      style={{ backgroundColor: theme === "dark" ? "#12151e" : "#ffffff" }}
+    >
       <div ref={containerRef} className="h-full w-full" />
       {exited && (
-        <div className="pointer-events-none absolute right-4 bottom-3 rounded-md border border-[#283148] bg-[#1a2030]/95 px-3 py-1 text-xs text-[#8c96b2]">
+        <div className="pointer-events-none absolute right-4 bottom-3 rounded-lg border border-[var(--t-border)] bg-[var(--t-surface)] px-3 py-1.5 text-xs text-[var(--t-text-secondary)] shadow-md">
           Process ended — close this tab or open a new shell
         </div>
       )}
