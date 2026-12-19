@@ -75,6 +75,13 @@ $overrideCfg = @{
 $tempCfgPath = Join-Path $releaseDir "tauri.signing.override.json"
 Set-Content -Path $tempCfgPath -Value $overrideCfg -Encoding UTF8
 
+# Set Ed25519 updater private key if present locally
+$updaterKey = Join-Path $env:USERPROFILE ".tauri\knitbox.key"
+if (Test-Path $updaterKey) {
+    $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content $updaterKey -Raw).Trim()
+    $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
+}
+
 try {
     Write-Host "Building signed Tauri release + NSIS installer..."
     & npm run tauri build -- --config $tempCfgPath

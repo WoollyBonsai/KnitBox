@@ -6,6 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import {
   Code2,
   CornerDownLeft,
+  FolderSync,
   KeyRound,
   Lock,
   Play,
@@ -20,6 +21,7 @@ import { CloudflareIcon, ProtocolIcon } from "./icons/BrandIcons";
 import { OriginMenu, ProgressButton } from "./motion/primitives";
 
 interface SshViewProps {
+  hostId?: string;
   targetHost: string;
   targetPort: number;
   displayHostname: string;
@@ -29,10 +31,13 @@ interface SshViewProps {
   terminalThemeId: string;
   snippets: Snippet[];
   onCreateSnippet: (input: CreateSnippetInput) => Promise<void>;
+  onOpenSftp?: () => void;
+  onPasswordSaved?: () => void;
   onAuthenticated?: (fingerprint: string) => void;
 }
 
 export function SshView({
+  hostId,
   targetHost,
   targetPort,
   displayHostname,
@@ -42,6 +47,8 @@ export function SshView({
   terminalThemeId,
   snippets,
   onCreateSnippet,
+  onOpenSftp,
+  onPasswordSaved,
   onAuthenticated,
 }: SshViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -55,13 +62,13 @@ export function SshView({
   );
   const [username, setUsername] = useState(initialUsername);
   const [password, setPassword] = useState("");
+  const [savePassword, setSavePassword] = useState(Boolean(hostId));
   const [privateKeyPath, setPrivateKeyPath] = useState("");
   const [passphrase, setPassphrase] = useState("");
   const [localKeys, setLocalKeys] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [btnState, setBtnState] = useState<"idle" | "loading" | "done">("idle");
 
-  // Command snippets popover state
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [snippetQuery, setSnippetQuery] = useState("");
   const [creatingSnippet, setCreatingSnippet] = useState(false);
@@ -137,6 +144,7 @@ export function SshView({
     authPassword?: string,
     authKeyPath?: string,
     authPassphrase?: string,
+    shouldSavePassword?: boolean,
   ) => {
     setError(null);
     setBtnState("loading");
@@ -146,6 +154,7 @@ export function SshView({
       const cols = termRef.current?.cols || 100;
       const rows = termRef.current?.rows || 30;
       const res = await api.connectSsh({
+        hostId,
         host: targetHost,
         port: targetPort,
         displayHostname,
@@ -160,6 +169,11 @@ export function SshView({
       if (disposedRef.current) {
         await api.closeSsh(res.sessionId);
         return;
+      }
+
+      if (shouldSavePassword && hostId && authPassword) {
+        await api.saveHostPassword(hostId, authPassword);
+        onPasswordSaved?.();
       }
 
       sessionRef.current = res.sessionId;
@@ -289,6 +303,7 @@ export function SshView({
       password || undefined,
       privateKeyPath || undefined,
       passphrase || undefined,
+      savePassword,
     );
   };
 
@@ -297,10 +312,9 @@ export function SshView({
       className="relative flex h-full w-full flex-col"
       style={{ backgroundColor: preset.palette.background ?? "#141724" }}
     >
-      {/* Slim SSH Session Strip with Snippets Trigger */}
       {phase === "connected" && (
-        <div className="relative z-30 flex h-[34px] shrink-0 items-center justify-between border-b border-white/10 bg-black/20 px-3 text-xs text-[#c7d0e6]">
-          <div className="flex min-w-0 items-center gap-2 font-mono text-[11px]">
+        <div className="relative z-30 flex h-[36px] shrink-0 items-center justify-between border-b border-white/10 bg-black/25 px-3 text-xs text-[#c7d0e6]">
+          <div className="flex min-w-0 items-center gap-2 font-mono text-[11.5px]">
             <span className="inline-block h-2 w-2 rounded-full bg-[#38bdf8]" />
             <span className="truncate font-semibold text-white">
               {username}@{displayHostname}
@@ -313,132 +327,145 @@ export function SshView({
             )}
           </div>
 
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setSnippetsOpen((v) => !v)}
-              className="flex h-6 items-center gap-1.5 rounded-md border border-white/15 bg-white/8 px-2.5 text-[11px] font-medium text-white transition hover:bg-white/15"
-            >
-              <Code2 className="h-3.5 w-3.5 text-[#60a5fa]" />
-              <span>Snippets</span>
-              <span className="rounded bg-white/15 px-1 text-[10px]">
-                {snippets.length}
-              </span>
-            </button>
+          <div className="flex items-center gap-1.5">
+            {onOpenSftp && (
+              <button
+                type="button"
+                onClick={onOpenSftp}
+                className="flex h-6 items-center gap-1.5 rounded-md border border-white/15 bg-white/8 px-2.5 text-[11px] font-semibold text-white transition hover:bg-white/15"
+              >
+                <FolderSync className="h-3.5 w-3.5 text-[#38bdf8]" />
+                <span>SFTP</span>
+              </button>
+            )}
 
-            <OriginMenu
-              open={snippetsOpen}
-              onClose={() => {
-                setSnippetsOpen(false);
-                setCreatingSnippet(false);
-              }}
-              align="right"
-              origin="top right"
-              className="w-[340px] border-white/15 bg-[#1b1f2e] p-2 text-[#f0f3fa]"
-            >
-              <div className="flex items-center gap-1.5 pb-2">
-                <div className="flex flex-1 items-center gap-1.5 rounded-lg border border-white/12 bg-[#121521] px-2.5 py-1.5">
-                  <Search className="h-3.5 w-3.5 text-[#8a93ab]" />
-                  <input
-                    autoFocus
-                    value={snippetQuery}
-                    onChange={(e) => setSnippetQuery(e.target.value)}
-                    placeholder="Filter snippets..."
-                    className="min-w-0 flex-1 bg-transparent text-xs text-white outline-none placeholder:text-[#6f7891]"
-                  />
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setSnippetsOpen((v) => !v)}
+                className="flex h-6 items-center gap-1.5 rounded-md border border-white/15 bg-white/8 px-2.5 text-[11px] font-semibold text-white transition hover:bg-white/15"
+              >
+                <Code2 className="h-3.5 w-3.5 text-[#60a5fa]" />
+                <span>Snippets</span>
+                <span className="rounded bg-white/15 px-1 text-[10px]">
+                  {snippets.length}
+                </span>
+              </button>
+
+              <OriginMenu
+                open={snippetsOpen}
+                onClose={() => {
+                  setSnippetsOpen(false);
+                  setCreatingSnippet(false);
+                }}
+                align="right"
+                origin="top right"
+                className="w-[340px] border-white/15 bg-[#1b1f2e] p-2 text-[#f0f3fa]"
+              >
+                <div className="flex items-center gap-1.5 pb-2">
+                  <div className="flex flex-1 items-center gap-1.5 rounded-lg border border-white/12 bg-[#121521] px-2.5 py-1.5">
+                    <Search className="h-3.5 w-3.5 text-[#8a93ab]" />
+                    <input
+                      autoFocus
+                      value={snippetQuery}
+                      onChange={(e) => setSnippetQuery(e.target.value)}
+                      placeholder="Filter snippets..."
+                      className="min-w-0 flex-1 bg-transparent text-xs text-white outline-none placeholder:text-[#6f7891]"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    title="New snippet"
+                    onClick={() => setCreatingSnippet((v) => !v)}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#1085ee] text-white hover:bg-[#2693ff]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  title="New snippet"
-                  onClick={() => setCreatingSnippet((v) => !v)}
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#1085ee] text-white hover:bg-[#2693ff]"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
-              </div>
 
-              {creatingSnippet && (
-                <form
-                  onSubmit={handleSaveInlineSnippet}
-                  className="mb-2 space-y-1.5 rounded-lg border border-white/12 bg-[#121521] p-2"
-                >
-                  <input
-                    value={newSnippetName}
-                    onChange={(e) => setNewSnippetName(e.target.value)}
-                    placeholder="Title"
-                    className="w-full rounded border border-white/12 bg-[#1b1f2e] px-2 py-1 text-xs text-white outline-none focus:border-[#2693ff]"
-                  />
-                  <textarea
-                    rows={2}
-                    value={newSnippetCmd}
-                    onChange={(e) => setNewSnippetCmd(e.target.value)}
-                    placeholder="Command..."
-                    className="w-full resize-none rounded border border-white/12 bg-[#1b1f2e] px-2 py-1 font-mono text-[11px] text-white outline-none focus:border-[#2693ff]"
-                  />
-                  <div className="flex justify-end gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setCreatingSnippet(false)}
-                      className="rounded px-2 py-1 text-[11px] text-[#9aa4bf] hover:bg-white/10"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      className="rounded bg-[#1085ee] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#2693ff]"
-                    >
-                      Save
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              <div className="max-h-64 space-y-1 overflow-y-auto">
-                {filteredSnippets.length === 0 ? (
-                  <div className="py-5 text-center text-[11px] text-[#8a93ab]">
-                    {snippets.length === 0
-                      ? "No snippets yet — click + to add one"
-                      : "No matching snippets"}
-                  </div>
-                ) : (
-                  filteredSnippets.map((sn) => (
-                    <div
-                      key={sn.id}
-                      className="group rounded-lg border border-white/8 bg-[#121521] p-2 hover:border-[#2693ff]/50"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-xs font-semibold text-white">
-                          {sn.name}
-                        </span>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <button
-                            type="button"
-                            title="Insert without running"
-                            onClick={() => void sendSnippet(sn.command, false)}
-                            className="inline-flex items-center gap-1 rounded border border-white/12 bg-white/6 px-1.5 py-0.5 text-[10px] font-medium text-[#cbd5e1] hover:bg-white/15"
-                          >
-                            <CornerDownLeft className="h-2.5 w-2.5" />
-                            Insert
-                          </button>
-                          <button
-                            type="button"
-                            title="Run command (Enter)"
-                            onClick={() => void sendSnippet(sn.command, true)}
-                            className="inline-flex items-center gap-1 rounded bg-[#1085ee] px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-[#2693ff]"
-                          >
-                            <Play className="h-2.5 w-2.5" />
-                            Run
-                          </button>
-                        </div>
-                      </div>
-                      <pre className="mt-1 truncate font-mono text-[10px] text-[#9aa4bf]">
-                        {sn.command}
-                      </pre>
+                {creatingSnippet && (
+                  <form
+                    onSubmit={handleSaveInlineSnippet}
+                    className="mb-2 space-y-1.5 rounded-lg border border-white/12 bg-[#121521] p-2"
+                  >
+                    <input
+                      value={newSnippetName}
+                      onChange={(e) => setNewSnippetName(e.target.value)}
+                      placeholder="Title"
+                      className="w-full rounded border border-white/12 bg-[#1b1f2e] px-2 py-1 text-xs text-white outline-none focus:border-[#2693ff]"
+                    />
+                    <textarea
+                      rows={2}
+                      value={newSnippetCmd}
+                      onChange={(e) => setNewSnippetCmd(e.target.value)}
+                      placeholder="Command..."
+                      className="w-full resize-none rounded border border-white/12 bg-[#1b1f2e] px-2 py-1 font-mono text-[11px] text-white outline-none focus:border-[#2693ff]"
+                    />
+                    <div className="flex justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setCreatingSnippet(false)}
+                        className="rounded px-2 py-1 text-[11px] text-[#9aa4bf] hover:bg-white/10"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="rounded bg-[#1085ee] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#2693ff]"
+                      >
+                        Save
+                      </button>
                     </div>
-                  ))
+                  </form>
                 )}
-              </div>
-            </OriginMenu>
+
+                <div className="max-h-64 space-y-1 overflow-y-auto">
+                  {filteredSnippets.length === 0 ? (
+                    <div className="py-5 text-center text-[11px] text-[#8a93ab]">
+                      {snippets.length === 0
+                        ? "No snippets yet — click + to add one"
+                        : "No matching snippets"}
+                    </div>
+                  ) : (
+                    filteredSnippets.map((sn) => (
+                      <div
+                        key={sn.id}
+                        className="group rounded-lg border border-white/8 bg-[#121521] p-2 hover:border-[#2693ff]/50"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-xs font-semibold text-white">
+                            {sn.name}
+                          </span>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              title="Insert without running"
+                              onClick={() => void sendSnippet(sn.command, false)}
+                              className="inline-flex items-center gap-1 rounded border border-white/12 bg-white/6 px-1.5 py-0.5 text-[10px] font-medium text-[#cbd5e1] hover:bg-white/15"
+                            >
+                              <CornerDownLeft className="h-2.5 w-2.5" />
+                              Insert
+                            </button>
+                            <button
+                              type="button"
+                              title="Run command (Enter)"
+                              onClick={() => void sendSnippet(sn.command, true)}
+                              className="inline-flex items-center gap-1 rounded bg-[#1085ee] px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-[#2693ff]"
+                            >
+                              <Play className="h-2.5 w-2.5" />
+                              Run
+                            </button>
+                          </div>
+                        </div>
+                        <pre className="mt-1 truncate font-mono text-[10px] text-[#9aa4bf]">
+                          {sn.command}
+                        </pre>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </OriginMenu>
+            </div>
           </div>
         </div>
       )}
@@ -455,7 +482,9 @@ export function SshView({
             {tunneled && (
               <div className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-2.5 py-1 font-mono text-[11px] text-[#a6aec5]">
                 <CloudflareIcon className="h-3.5 w-3.5" />
-                <span>{targetHost}:{targetPort}</span>
+                <span>
+                  {targetHost}:{targetPort}
+                </span>
               </div>
             )}
           </div>
@@ -489,7 +518,7 @@ export function SshView({
 
             <div className="mt-4 space-y-3 text-xs">
               <label className="block">
-                <span className="mb-1 flex items-center gap-1.5 font-medium text-[#b8c1d9]">
+                <span className="mb-1 flex items-center gap-1.5 font-semibold text-[#b8c1d9]">
                   <User className="h-3.5 w-3.5" />
                   Username
                 </span>
@@ -503,7 +532,7 @@ export function SshView({
               </label>
 
               <label className="block">
-                <span className="mb-1 flex items-center gap-1.5 font-medium text-[#b8c1d9]">
+                <span className="mb-1 flex items-center gap-1.5 font-semibold text-[#b8c1d9]">
                   <Lock className="h-3.5 w-3.5" />
                   Password
                 </span>
@@ -517,9 +546,21 @@ export function SshView({
                 />
               </label>
 
+              {hostId && (
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-[#cbd5e1]">
+                  <input
+                    type="checkbox"
+                    checked={savePassword}
+                    onChange={(e) => setSavePassword(e.target.checked)}
+                    className="accent-[#1085ee]"
+                  />
+                  <span>Save password (DPAPI encrypted)</span>
+                </label>
+              )}
+
               {localKeys.length > 0 && (
                 <label className="block">
-                  <span className="mb-1 flex items-center gap-1.5 font-medium text-[#b8c1d9]">
+                  <span className="mb-1 flex items-center gap-1.5 font-semibold text-[#b8c1d9]">
                     <KeyRound className="h-3.5 w-3.5" />
                     Private Key (optional)
                   </span>
@@ -540,7 +581,7 @@ export function SshView({
 
               {privateKeyPath && (
                 <label className="block">
-                  <span className="mb-1 block font-medium text-[#b8c1d9]">
+                  <span className="mb-1 block font-semibold text-[#b8c1d9]">
                     Key Passphrase
                   </span>
                   <input

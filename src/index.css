@@ -1,10 +1,9 @@
 @import "tailwindcss";
 
 /*
- * Titlebar sampled directly from user's swatch: #282b3d
- * Light mode: lighter pure-white sidebar & toolbar (#ffffff) contrasting cleanly
- * against a slightly darker stone-gray main body (#e6eaf0) with crisp borders (#cfd6e3).
- * Dark mode: layered slate (#1c202e sidebar/toolbar vs #11141d main body).
+ * Titlebar: #282b3d
+ * Typography: Crisp Windows 11 Segoe UI Variable / Inter with stronger weights & sizing
+ * matching Termius screenshot proportions.
  */
 :root,
 [data-theme="light"] {
@@ -17,7 +16,7 @@
 
   --t-sidebar: #ffffff;
   --t-toolbar: #ffffff;
-  --t-canvas: #e6eaf0;
+  --t-canvas: #e8ecf2;
   --t-surface: #ffffff;
   --t-surface-elevated: #f5f7fa;
   --t-input-bg: #eef1f6;
@@ -28,9 +27,9 @@
   --t-border: #cfd6e3;
   --t-border-strong: #b7c1d3;
 
-  --t-text: #12151f;
-  --t-text-secondary: #434c61;
-  --t-text-muted: #68738b;
+  --t-text: #111521;
+  --t-text-secondary: #384155;
+  --t-text-muted: #606c84;
 
   --t-accent: #1085ee;
   --t-accent-hover: #0a74d4;
@@ -65,9 +64,9 @@
   --t-border: #2e364c;
   --t-border-strong: #3f4966;
 
-  --t-text: #f0f3fa;
-  --t-text-secondary: #b0b9d0;
-  --t-text-muted: #7c87a3;
+  --t-text: #f3f6fc;
+  --t-text-secondary: #b8c1d8;
+  --t-text-muted: #8490ad;
 
   --t-accent: #2693ff;
   --t-accent-hover: #49a6ff;
@@ -88,8 +87,19 @@ body,
   width: 100%;
   background: var(--t-canvas);
   color: var(--t-text);
-  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: "Segoe UI Variable Text", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: -0.008em;
   -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font-weight: 600;
+}
+
+h1, h2, h3 {
+  letter-spacing: -0.015em;
 }
 
 .kb-drag-region {
