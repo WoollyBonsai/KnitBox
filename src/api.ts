@@ -46,6 +46,7 @@ export const api = {
     }),
   stopCloudflaredTunnel: (sessionKey: string) =>
     invoke<void>("stop_cloudflared_tunnel", { sessionKey }),
+  prepareForUpdate: () => invoke<void>("prepare_for_update"),
   connectSsh: (params: {
     hostId?: string;
     host: string;

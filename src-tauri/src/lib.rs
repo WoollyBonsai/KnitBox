@@ -104,6 +104,13 @@ fn stop_cloudflared_tunnel(state: State<AppState>, session_key: String) {
 }
 
 #[tauri::command]
+fn prepare_for_update(state: State<AppState>) -> Result<(), String> {
+    state.tunnels.stop_all();
+    state.db.checkpoint_wal()?;
+    Ok(())
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn connect_ssh(
     app: AppHandle,
@@ -524,6 +531,7 @@ pub fn run() {
             delete_host,
             start_cloudflared_tunnel,
             stop_cloudflared_tunnel,
+            prepare_for_update,
             connect_ssh,
             write_ssh,
             resize_ssh,

@@ -106,6 +106,26 @@ if ($LASTEXITCODE -ne 0) {
 
 if ($setupExe) {
     Copy-Item $setupExe.FullName (Join-Path $releaseDir $setupExe.Name) -Force
+    $sigFile = "$($setupExe.FullName).sig"
+    if (Test-Path $sigFile) {
+        Copy-Item $sigFile (Join-Path $releaseDir "$($setupExe.Name).sig") -Force
+        $sigText = (Get-Content $sigFile -Raw).Trim()
+        $setupBytes = (Get-Item $setupExe.FullName).Length
+        $latestJson = @{
+            version = $Version
+            notes = "KnitBox v$Version release"
+            size = $setupBytes
+            pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            platforms = @{
+                "windows-x86_64" = @{
+                    signature = $sigText
+                    url = "https://github.com/WoollyBonsai/KnitBox/releases/download/v$Version/$($setupExe.Name)"
+                }
+            }
+        } | ConvertTo-Json -Depth 5
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText((Join-Path $releaseDir "latest.json"), $latestJson, $utf8NoBom)
+    }
 }
 
 $portableStage = Join-Path $releaseDir "portable-stage"

@@ -33,9 +33,9 @@ if (Test-Path "src-tauri\binaries\cloudflared.exe") {
     Copy-Item "src-tauri\binaries\cloudflared.exe" (Join-Path $binDir "cloudflared.exe")
 }
 
-Copy-Item "src-tauri\icons\128x128.png" (Join-Path $assets "StoreLogo.png")
-Copy-Item "src-tauri\icons\128x128.png" (Join-Path $assets "Square44x44Logo.png")
-Copy-Item "src-tauri\icons\128x128@2x.png" (Join-Path $assets "Square150x150Logo.png")
+Copy-Item "src-tauri\icons\StoreLogo.png" (Join-Path $assets "StoreLogo.png")
+Copy-Item "src-tauri\icons\Square44x44Logo.png" (Join-Path $assets "Square44x44Logo.png")
+Copy-Item "src-tauri\icons\Square150x150Logo.png" (Join-Path $assets "Square150x150Logo.png")
 
 $manifest = Get-Content "packaging\msix\AppxManifest.xml" -Raw
 $manifest = $manifest -creplace 'Version="[^"]+"', "Version=`"$Version`""
